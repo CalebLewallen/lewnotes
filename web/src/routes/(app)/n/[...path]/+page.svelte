@@ -514,7 +514,7 @@
 
 	<Textarea
 		bind:ref={titleEl}
-		class="mb-2 min-h-0 resize-none overflow-hidden rounded-none border-0 bg-transparent p-0 text-3xl font-semibold tracking-tight text-neutral-100 shadow-none placeholder:text-neutral-600 focus-visible:ring-0 sm:text-4xl"
+		class="mb-2 min-h-0 resize-none overflow-hidden rounded-none border-0 bg-transparent p-0 text-3xl font-semibold tracking-tight text-neutral-100 shadow-none placeholder:text-neutral-600 focus-visible:ring-0 sm:text-4xl md:text-4xl md:leading-tight"
 		value={title}
 		oninput={onTitleInput}
 		onfocus={onTitleFocus}
