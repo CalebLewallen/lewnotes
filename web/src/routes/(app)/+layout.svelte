@@ -3,12 +3,15 @@
 	import { page } from '$app/state';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import MoreHorizontalIcon from '@lucide/svelte/icons/more-horizontal';
+	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { onMount, tick, untrack } from 'svelte';
 
 	import { api, ApiError, fileHref, noteHref, type TreeNode } from '#lib/api';
 	import SearchPalette from '#lib/components/SearchPalette.svelte';
+	import SettingsDialog from '#lib/components/settings/SettingsDialog.svelte';
 	import SidebarAutoClose from '#lib/components/SidebarAutoClose.svelte';
 	import { frontmatterForTitle } from '#lib/frontmatter';
 	import { connectLive, disconnectLive, live } from '#lib/live.svelte.js';
@@ -27,10 +30,10 @@
 
 	let loggingOut = $state(false);
 	let searchOpen = $state(false);
+	let settingsOpen = $state(false);
 	let isMac = $state(false);
 	let tree = $state<TreeNode[]>(untrack(() => data.tree));
 	provideVaultTree(() => tree);
-	let treeLoading = $state(false);
 	let treeSequence = 0;
 	let treeNonceSeen = 0;
 
@@ -132,14 +135,11 @@
 
 	async function refreshTree() {
 		const sequence = ++treeSequence;
-		treeLoading = true;
 		try {
 			const result = await api.tree(fetch);
 			if (sequence === treeSequence) tree = result.tree;
 		} catch (error) {
 			if (error instanceof ApiError && error.status === 401) await goto('/login');
-		} finally {
-			if (sequence === treeSequence) treeLoading = false;
 		}
 	}
 
@@ -496,7 +496,12 @@
 	<Sidebar.Root collapsible="offcanvas">
 		<Sidebar.Header class="border-sidebar-border border-b">
 			<div class="flex items-start justify-between gap-2">
-				<a class="min-w-0" href="/notes">
+				<a
+					class="hover:bg-sidebar-accent -mx-2 min-w-0 rounded-md px-2 py-1.5 transition-colors"
+					href="/notes"
+					title="All notes"
+					aria-label={`${data.me.instance_name || 'lewnotes'} — all notes`}
+				>
 					<span class="block truncate font-semibold tracking-tight"
 						>{data.me.instance_name || 'lewnotes'}</span
 					>
@@ -655,31 +660,34 @@
 		</Sidebar.Content>
 
 		<Sidebar.Footer class="border-sidebar-border border-t">
-			<div class="text-muted-foreground flex items-center justify-between gap-2 text-xs">
-				<div class="flex items-center gap-3">
-					<a class="hover:text-foreground" href="/notes">All notes</a>
-					<a class="hover:text-foreground" href="/settings/instance">Instance</a>
-					<a class="hover:text-foreground" href="/settings/tokens">Tokens</a>
-				</div>
-				<span
-					class="inline-flex items-center gap-1.5"
-					title={live.connected ? 'Live updates connected' : 'Reconnecting'}
-				>
-					<span
-						class="size-1.5 rounded-full {live.connected ? 'bg-emerald-400' : 'bg-amber-400'}"
-					></span>
-					<span>{treeLoading ? 'Syncing' : live.connected ? 'Live' : 'Offline'}</span>
-				</span>
-				<Button
-					variant="ghost"
-					size="xs"
-					class="text-muted-foreground hover:text-foreground text-xs"
-					onclick={logout}
-					disabled={loggingOut}
-				>
-					{loggingOut ? 'Signing out…' : 'Sign out'}
-				</Button>
-			</div>
+			<Sidebar.Menu class="gap-0.5">
+				<Sidebar.MenuItem>
+					<Sidebar.MenuButton
+						size="sm"
+						class="text-muted-foreground hover:text-foreground"
+						aria-haspopup="dialog"
+						tooltipContent="Settings"
+						onclick={() => (settingsOpen = true)}
+					>
+						<SettingsIcon />
+						<span>Settings</span>
+					</Sidebar.MenuButton>
+				</Sidebar.MenuItem>
+				<Sidebar.MenuItem>
+					<Sidebar.MenuButton
+						size="sm"
+						class="text-muted-foreground hover:text-foreground"
+						tooltipContent={loggingOut ? 'Signing out…' : 'Sign out'}
+					>
+						{#snippet child({ props })}
+							<button {...props} type="button" onclick={logout} disabled={loggingOut}>
+								<LogOutIcon />
+								<span>{loggingOut ? 'Signing out…' : 'Sign out'}</span>
+							</button>
+						{/snippet}
+					</Sidebar.MenuButton>
+				</Sidebar.MenuItem>
+			</Sidebar.Menu>
 		</Sidebar.Footer>
 	</Sidebar.Root>
 
@@ -705,4 +713,5 @@
 </Sidebar.Provider>
 
 <SearchPalette bind:open={searchOpen} onchanged={refreshTree} onsignout={logout} />
+<SettingsDialog bind:open={settingsOpen} />
 <Toaster theme="dark" position="bottom-right" richColors closeButton />

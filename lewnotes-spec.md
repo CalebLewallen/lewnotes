@@ -569,6 +569,8 @@ Flow rules:
 
 `/settings/instance` (S5b): the effective public URL — the origin embedded in tokens and login links. The owner types or accepts the browser's origin, and **Test** pings `GET <url>/api/v1/health` before saving, reporting the version, instance name, and whether setup is complete. `server.public_url` / `LEWNOTES_PUBLIC_URL` in config wins and renders read-only; otherwise the value lives in the `settings` table. The page also shows `server.listen` and `auth.trust_proxy`, and a **Connect a machine** block with the copyable `lewnotes login <public-url>` command.
 
+The sidebar footer exposes these as a single **Settings** dialog with a vertical Instance/Tokens nav. Both hosts render the same panel components, so the modal cannot drift from the pages. The sidebar header links back to **All notes**.
+
 ### 11.6 Hardening checklist
 
 - Rate limits: login 5/min/IP with exponential backoff, token verification 30/min/IP, uploads 20/min, general 600/min/token.
