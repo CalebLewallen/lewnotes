@@ -1,0 +1,1 @@
+export{t as component,s as universal}from"../chunks/CIS6-Mn7.js";

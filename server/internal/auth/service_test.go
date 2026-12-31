@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -101,6 +102,32 @@ func TestSetupAndLogin(t *testing.T) {
 	clock.Advance(31 * 24 * time.Hour)
 	if _, err := service.Authenticate(ctx, session.Token, ""); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("Authenticate(expired) error = %v, want ErrUnauthenticated", err)
+	}
+}
+
+func TestRenameInstance(t *testing.T) {
+	ctx := context.Background()
+	service, _ := newTestService(t)
+	_, user := mustSetup(t, service)
+
+	name, err := service.RenameInstance(ctx, user.ID, "  Study  ")
+	if err != nil {
+		t.Fatalf("RenameInstance() error = %v", err)
+	}
+	if name != "Study" {
+		t.Errorf("RenameInstance() = %q, want Study", name)
+	}
+	if got, _ := service.InstanceName(ctx); got != "Study" {
+		t.Errorf("InstanceName() = %q, want Study", got)
+	}
+
+	for _, invalid := range []string{"", "   ", strings.Repeat("x", 65)} {
+		if _, err := service.RenameInstance(ctx, user.ID, invalid); !errors.Is(err, ErrInvalidInstanceName) {
+			t.Errorf("RenameInstance(%q) error = %v, want ErrInvalidInstanceName", invalid, err)
+		}
+	}
+	if got, _ := service.InstanceName(ctx); got != "Study" {
+		t.Errorf("InstanceName() after invalid renames = %q, want Study", got)
 	}
 }
 

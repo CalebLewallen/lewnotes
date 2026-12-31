@@ -11,7 +11,7 @@
 
 lewnotes is a self-hostable, server-based notes application for a **single tenant**, built around a **plain-file vault**: markdown notes, `todo.txt`-syntax tasks, and Excalidraw whiteboards, all stored on the server's disk and served by a Go + SQLite core.
 
-The defining trait is that **lewnotes-core is data-first**: the server is the product, and the web UI, TUI, and CLI are three peer interfaces over the same HTTP API. There is no sync protocol and no local vault — every client reads and writes the server's files through the API.
+The defining trait is that **lewnotes-core is data-first**: the server is the product, and the web UI and CLI are peer interfaces over the same HTTP API. There is no sync protocol and no local vault — every client reads and writes the server's files through the API.
 
 Short-term name for the request: **lewnotes**.
 
@@ -22,7 +22,7 @@ Short-term name for the request: **lewnotes**.
 1. **Self-hostable, single-tenant server.** One instance = one owner = one vault. Reachable from the open internet, so authentication is mandatory on every interface and every route.
 2. **Files are the source of truth.** Notes are `.md`, tasks follow `todo.txt` syntax, drawings are `.excalidraw` JSON, attachments are ordinary files. The vault remains useful with `grep`, `vim`, `git`, and Obsidian.
 3. **Data-first architecture.** Every capability of the UI has a documented API endpoint. The CLI is a thin, scriptable projection of that API. No feature exists only in the Svelte app.
-4. **Uniform auth semantics.** A single owner account, one credential model, and one login story across web, CLI, and TUI — with an explicit answer for "how does the CLI know where the server is?"
+4. **Uniform auth semantics.** A single owner account, one credential model, and one login story across web and CLI — with an explicit answer for "how does the CLI know where the server is?"
 5. **Go server, SQLite storage, Docker deployment.** One container, one mounted vault volume.
 6. **Agent-friendly.** A `--json` output mode on the CLI, a machine-readable command catalogue (`--help --json`), and a shipped skill so LLM agents can operate the vault safely.
 7. **Repo conventions that scale.** All agent artifacts live under `.agents/` (skills, rules, plans, walkthroughs), with `AGENTS.md` at the root as the entry point.
@@ -50,11 +50,11 @@ These came out of the interview and are treated as settled unless explicitly reo
 | 3 | External writes | **None.** lewnotes is the only writer; manual edits to vault files are unsupported behavior. |
 | 4 | Deployment | **Docker image** is the primary artifact. Vault mounted as a volume. |
 | 5 | Auth method | **Built-in single password** (argon2id), first-run setup screen, no external IdP. Auth lives behind one interface so OIDC could be added later. |
-| 6 | CLI/TUI login | **Browser-issued long-lived token, pasted into the CLI**, where the token encodes the server URL so the client needs no pre-known address. |
+| 6 | CLI login | **Browser-issued long-lived token, pasted into the CLI**, where the token encodes the server URL so the client needs no pre-known address. |
 | 7 | Token lifetime | **Long-lived device tokens**, revocable from a device/token list in the web UI. No refresh-token machinery. |
 | 8 | LLM access | **CLI + skills.** `--json` everywhere, `--help --json` command catalogue, shipped skill file. Same auth flow as humans. |
 | 9 | Todo storage | **Only designated files** (configurable globs), not any markdown file. |
-| 10 | Whiteboards | **Separate `.excalidraw` files**, linked with `![[drawing.excalidraw]]`, rendered read-only inline, editable in a dedicated view. |
+| 10 | Whiteboards | **Separate `.excalidraw` files**, linked with `![[drawing.excalidraw]]`, rendered read-only inline, editable in a dedicated view. Addressed by path (see #29). |
 | 11 | Note identity | **Stable opaque ID + mutable path.** |
 | 12 | Link syntax | **Obsidian-style wikilinks**, case-insensitive resolution, ghost (unresolved) links are a first-class state. |
 | 13 | Rename behavior | **Rewrite all inbound wikilinks** in the same operation. |
@@ -62,8 +62,8 @@ These came out of the interview and are treated as settled unless explicitly reo
 | 15 | Write conflicts | **Optimistic concurrency** via ETag/`If-Match`, `409`/`412` on stale writes. |
 | 16 | ID storage | **YAML frontmatter `id:`** — IDs survive a full index rebuild and are visible in any editor. |
 | 17 | Vault layout | **Minimal + configurable**: `inbox/` is the root for notes and new notes are always created inside it, in any subfolder structure; `attachments/` is upload-only and never accepts notes; no enforced tree inside `inbox/`. |
-| 18 | MVP scope | **Notes end to end** (scan, CRUD, links, search, auth, API, web UI, CLI). Todos, whiteboards, TUI follow. |
-| 19 | TUI scope | **Full reader/editor** — real markdown editing and navigation, not only capture. |
+| 18 | MVP scope | **Notes end to end** (scan, CRUD, links, search, auth, API, web UI, CLI). Todos and whiteboards follow. |
+| 19 | TUI scope | **Out of scope for v1 (deferred).** Moved out of scope on 2026-12-28 after S7; it may return later. |
 | 20 | Agent docs | **`AGENTS.md` at root + `.agents/{skills,rules,plans,walkthroughs}/`.** |
 | 21 | UI stack | **Svelte 5 + shadcn-svelte + Tailwind 4**, dark-first, keyboard-centric, mobile-tolerant. |
 | 22 | Todo file rule | **Configurable globs** (default `todo.md`, `todos/**/*.md`). |
@@ -72,6 +72,10 @@ These came out of the interview and are treated as settled unless explicitly reo
 | 25 | Search | **FTS5 + a shared query grammar** (`tag:`, `path:`, `has:`, `todo:`, negation) used by all clients. |
 | 26 | Config | **TOML file + `LEWNOTES_*` env overrides** (Docker-first). |
 | 27 | Attachments | **Upload endpoint** for any client; the web editor wires paste/drop to it and inserts the embed automatically. |
+| 28 | Projects & task notes | **Projects are notes.** Frontmatter `project: <key>` marks any note as a project; todo `+<key>` tokens resolve to it. A todo's long-form description note is linked as `note:<note-id-or-path>` metadata. Links resolve at read time and surface as `resolved`/`unresolved`. |
+| 29 | Whiteboard addressing | **Path-addressed, no frontmatter ID.** `.excalidraw` files are JSON scenes, not notes, so the API uses `GET/PUT/DELETE /api/v1/whiteboards/{path...}`, `GET /api/v1/whiteboards` for an indexed list, and `POST /api/v1/whiteboards` to create a canonical scene. ETags are strong SHA-256; `PUT` and `DELETE` require `If-Match`. |
+| 30 | Web UI toggle | **Embedded SPA, on by default, runtime toggle.** `server.web` / `LEWNOTES_WEB` (or `-no-web`) disables non-API routes without removing the embedded assets. Headless instances bootstrap with `lewnotes setup` and manage tokens from the CLI. |
+| 31 | Distribution | **Core + web are one container image** (multi-arch GHCR, Compose is the install path). **The CLI is a static GitHub release binary** installed by a checksum-verifying curl script that also offers the `lewnotes-cli` skill for selected agents. |
 
 ---
 
@@ -83,6 +87,8 @@ These came out of the interview and are treated as settled unless explicitly reo
 | **Note** | A `.md` file in the vault, addressed by stable ID, located by path. |
 | **Todo file** | A markdown file matching a configured glob whose non-blank lines are parsed as `todo.txt`. |
 | **Todo** | One `todo.txt` line, addressed as `(file, line_number)` at mutation time. |
+| **Project** | A note whose frontmatter declares `project: <key>`; todos carrying `+<key>` reference it. Any note can play the role. |
+| **Task note** | A note linked from a todo's `note:<ref>` metadata as the task's long-form description. |
 | **Whiteboard** | A `.excalidraw` JSON file. |
 | **Attachment** | Any non-note, non-whiteboard file (images, PDFs). |
 | **Ghost link** | A wikilink whose target does not exist yet; creatable in one click. |
@@ -122,10 +128,9 @@ lewnotes/
 │   ├── migrations/              # 0001_init.sql, ...
 │   └── openapi/openapi.yaml     # generated, checked in
 ├── cli/                         # module github.com/<owner>/lewnotes/cli
-│   ├── cmd/lewnotes/            # CLI + TUI entrypoint (one binary)
+│   ├── cmd/lewnotes/            # CLI entrypoint (one binary)
 │   ├── client/                  # typed API client (importable, no server deps)
 │   ├── commands/                # one file per command group
-│   ├── tui/                     # Bubble Tea app
 │   ├── internal/config/         # ~/.config/lewnotes/config.toml
 │   └── skills/lewnotes-cli/SKILL.md   # shipped, installable skill
 ├── web/                         # SvelteKit 5 (adapter-static, SPA)
@@ -142,7 +147,7 @@ lewnotes/
 
 **Module boundaries.** `cli/client` must not import server internals; it depends only on generated types and `net/http`. The web app consumes the same OpenAPI document. This keeps "data-first" honest: the contract is a file, not a convention.
 
-**Binary count.** `lewnotes-core` (server) and `lewnotes` (CLI and TUI, TUI launched via `lewnotes tui`).
+**Binary count.** `lewnotes-core` (server) and `lewnotes` (CLI). A TUI is out of scope for v1 and may return later.
 
 ---
 
@@ -238,6 +243,25 @@ Parsing follows the community spec:
 - `+project` and `@context` tokens: any non-whitespace run after a `+`/`@`, may repeat.
 - `key:value` metadata: `due:2026-01-12`, `rec:1w`, `t:2026-01-05`, arbitrary keys preserved verbatim.
 
+**Relationships to notes.** A note is the universal long-form context entity.
+Two file-backed conventions connect todos to notes without adding IDs to
+`todo.txt`:
+
+- **Project role.** Putting `project: <key>` in a note's frontmatter marks that
+  note as a project; the note body is the project's long-form context. A todo's
+  existing `+<key>` token references it (keys are trimmed, lowercased, and
+  compared without a leading `+`). Any note can be a project; there is no
+  project directory or file type.
+- **Task note.** Metadata `note:<ref>` on a todo line links its long-form
+  description note. `<ref>` is a note ULID (survives renames) or a
+  vault-relative path; it contains no whitespace. `PATCH /api/v1/todos` sets or
+  clears it with `set.note`.
+
+Both relationships are resolved at read time through the index and returned on
+todo items as `links.projects[]` and `links.note` (`resolution` is `resolved` or
+`unresolved`). Missing targets stay visible as unresolved links, like ghost
+wikilinks, and the raw token remains the source of truth in the file.
+
 **Byte fidelity is a hard requirement.** The parser keeps the original line, token spans, and unknown metadata. Mutations are: toggle completion, change priority, change due date, append/remove project or context, edit description. The serializer applies changes *in place* and preserves everything else, including unusual spacing, trailing whitespace, and unknown key:value pairs. Golden round-trip tests are mandatory (`parse → serialize` byte-identical for untouched lines).
 
 **Addressing.** Todos get no IDs in the file (that would corrupt the format). A todo is addressed by `(path, line)`, and every mutation carries the file's ETag plus the line's hash. If the line moved or changed, the server returns `409` with the current candidates. The index stores line hashes for this purpose.
@@ -249,10 +273,13 @@ Parsing follows the community spec:
 ### 8.2 Excalidraw whiteboards (decision #10)
 
 - Stored as `*.excalidraw` files (UTF-8 JSON: `{type:"excalidraw", version, source, elements, appState, files}`), anywhere in the vault, conventionally `whiteboards/` (not enforced).
-- The API treats them as opaque JSON: `GET /api/v1/whiteboards/{id}` returns the scene; `PUT` validates that it is well-formed excalidraw JSON (`type === "excalidraw"`, `elements` is an array) before writing. No element-level interpretation server-side in v1.
-- The index records path, element count, a content hash, and whether embedded `files` (images) exist.
+- The API treats them as opaque JSON: `GET /api/v1/whiteboards/{path...}` returns the scene; `PUT` validates that it is well-formed excalidraw JSON (`type === "excalidraw"`, `elements` is an array) before writing. Boards are path-addressed because `.excalidraw` JSON has no frontmatter `id` (decision #29). No element-level interpretation server-side in v1.
+- `GET /api/v1/whiteboards` lists indexed boards (path, etag, size, element count, `has_files`, updated time); `POST /api/v1/whiteboards` creates the canonical empty scene at `{path}`.
+- The index records path, element count, a content hash, whether embedded `files` (images) exist, size, and mtime. It is rebuilt from files by the scanner.
 - Markdown references them with an embed: `![[diagram.excalidraw]]`.
 - Web UI: inline read-only render via `@excalidraw/excalidraw` in `viewMode`, click → `/w/<path>` editor route with a "Save" that `PUT`s the scene. Autosave is debounced (1.5 s) and uses `If-Match`.
+- Renaming uses `POST /api/v1/whiteboards/move` with `{path, new_path, rewrite_links:true}`: the file moves atomically, the index row moves, and inbound wikilinks/embeds are rewritten like note moves.
+- Deleting uses `DELETE /api/v1/whiteboards/{path...}` with `If-Match`: the file moves to `.lewnotes/trash`, the index row is removed, and the response is `{deleted, trash_path}`.
 - Images pasted into a drawing are base64 in `files` for v1; externalizing them to attachments is deferred (§18).
 - SVG/PNG preview caching is **not** in v1 (the chosen option was "separate files", not "separate files + previews").
 
@@ -336,7 +363,8 @@ links(src_id TEXT, dst_id TEXT, dst_raw TEXT, alias TEXT, fragment TEXT,
       kind TEXT, resolution TEXT, PRIMARY KEY(src_id, dst_raw, kind, fragment))
 tags(note_id TEXT, tag TEXT, PRIMARY KEY(note_id, tag))
 attachments(path TEXT PRIMARY KEY, sha256 TEXT, size INTEGER, mime TEXT, note_id TEXT)
-whiteboards(note_id TEXT PRIMARY KEY, path TEXT, element_count INTEGER, content_hash TEXT)
+whiteboards(path TEXT PRIMARY KEY, element_count INTEGER, content_hash TEXT,
+      has_files INTEGER, size INTEGER, mtime INTEGER)
 todos(rowid INTEGER PRIMARY KEY, file_id TEXT, line_no INTEGER, line_hash TEXT,
       raw TEXT, completed INTEGER, completion_date TEXT, priority TEXT,
       creation_date TEXT, description TEXT, due_date TEXT, projects JSON, contexts JSON,
@@ -367,10 +395,10 @@ FTS5 tables use external content + triggers (or are rebuilt on scan) so note edi
 
 - Base: `/api/v1`. JSON only, UTF-8. Timestamps RFC 3339 UTC.
 - Errors: `application/problem+json` (RFC 9457): `{type, title, status, detail, instance, errors[]}`.
-- Auth: cookie session (web) or `Authorization: Bearer <token>` (CLI/TUI/agents). Every route except `/api/v1/health`, `/api/v1/auth/setup` (pre-setup), `/api/v1/auth/login`, and the SPA shell requires auth.
+- Auth: cookie session (web) or `Authorization: Bearer <token>` (CLI/agents). Every route except `/api/v1/health`, `/api/v1/auth/setup` (pre-setup), `/api/v1/auth/login`, and the SPA shell requires auth.
 - OpenAPI 3.1 document is hand-written at `server/internal/api/openapi.json`, embedded and served at `/api/v1/openapi.json`. A Go test fails when a registered route is missing from it. Generated TS/Go clients are deferred to the CLI slice; the web client is a small typed wrapper.
 - Pagination: `?limit=&cursor=` for lists; `?limit=0` means ids only.
-- Capability discovery: `GET /api/v1/meta` → `{version, instance_name, limits:{max_note_bytes}, features:["notes","wikilinks","search","tree","directories","sse"]}` so clients negotiate features instead of guessing. The feature list grows as slices land.
+- Capability discovery: `GET /api/v1/meta` → `{version, instance_name, limits:{max_note_bytes, max_whiteboard_bytes}, features:["notes","wikilinks","search","tree","directories","attachments","whiteboards","todos","sse"]}` so clients negotiate features instead of guessing. The feature list grows as slices land.
 
 ### 10.2 Notes
 
@@ -405,16 +433,19 @@ FTS5 tables use external content + triggers (or are rebuilt on scan) so note edi
 |---|---|---|
 | `GET` | `/todos` | Filters: `status=open\|done\|all`, `project`, `context`, `priority`, `due_before`, `file`, `q`; returns `{path, line, line_hash, raw, fields}` |
 | `POST` | `/todos` | `{file, line?, text, above?}` — appends by default; server parses the text, applies todo.txt normalization only to the tokens it adds |
-| `PATCH` | `/todos` | `{file, line, line_hash, set:{completed?, priority?, due?, description?}, add_projects[], rm_projects[], add_contexts[], rm_contexts[]}`; `409` if `line_hash` stale |
+| `PATCH` | `/todos` | `{file, line, line_hash, set:{completed?, priority?, due?, description?, note?}, add_projects[], rm_projects[], add_contexts[], rm_contexts[]}`; `409` if `line_hash` stale. `set.note` sets/clears the `note:<ref>` metadata link |
 | `POST` | `/todos/move` | `{file, line, line_hash, to_file}` for moving between lists |
-| `GET` | `/todos/projects` | Distinct projects + counts |
+| `GET` | `/todos/projects` | Distinct project tokens + counts, with the matching project note when resolved |
 | `GET` | `/todos/contexts` | Distinct contexts + counts |
+| `GET` | `/projects` | Project notes (`frontmatter.project`) with id/path/title and open/done todo counts |
+
+Todo items include resolved `links.projects[]` (one per distinct `+project` token) and `links.note` (from `note:<ref>` metadata) alongside `fields`.
 
 ### 10.5 Search (decision #25)
 
 `GET /api/v1/search?q=<grammar>&limit=&cursor=` → ranked hits with path, title, snippet (with `<mark>` spans), score, and matched fields.
 
-Grammar (shared by web palette, CLI, TUI):
+Grammar (shared by web palette and CLI):
 
 ```
 q            := term*
@@ -424,12 +455,22 @@ term         := [-](text | tag:v | path:prefix | has:drawing|attachment|embed
 ```
 
 - Free text goes to FTS5 (`bm25` ranking, porter + unicode61 tokenizers), title matches boosted.
+- Whiteboards are matched by indexed path for free text and `path:` filters and return hits with type `whiteboard`; `tag:`, `is:`, and `has:` filters are note-only.
 - `todo:` hits return todo rows rather than notes (results are typed: `note | todo | attachment | whiteboard`).
 - Unknown filters → `400` with the offending token, not silently ignored (agents depend on this).
 
 ### 10.6 Whiteboards
 
-`GET /api/v1/whiteboards/{id}` → raw scene; `PUT` with `If-Match`; `POST /api/v1/whiteboards` → `{path}` creates `{type:"excalidraw",version:2,source:"lewnotes",elements:[],appState:{},files:{}}`.
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/whiteboards` | Indexed summaries: path, etag, size, element count, `has_files`, updated time |
+| `POST` | `/whiteboards` | `{path}` creates `{type:"excalidraw",version:2,source:"lewnotes",elements:[],appState:{},files:{}}` at the path (`.excalidraw` appended if missing) |
+| `GET` | `/whiteboards/{path...}` | Raw scene + strong `ETag`; supports `If-None-Match` |
+| `PUT` | `/whiteboards/{path...}` | Validates `type === "excalidraw"` and an `elements` array; requires `If-Match`; returns the raw scene + new `ETag` |
+| `POST` | `/whiteboards/move` | `{path, new_path, rewrite_links:true}` → atomically rename or move a board, update the index, and rewrite inbound wikilinks/embeds |
+| `DELETE` | `/whiteboards/{path...}` | Requires `If-Match`; moves the board to `.lewnotes/trash`, removes its index row, returns `{deleted, trash_path}` |
+
+Unknown query parameters are rejected. Whiteboards are path-addressed (decision #29); there is no frontmatter ID and no server-side element interpretation in v1.
 
 ### 10.7 Auth, tokens, admin
 
@@ -467,7 +508,7 @@ Mechanics:
 
 - In-memory ring buffer (default 1000 events) enables `Last-Event-ID` replay; on overflow the server sends `event: resync` and the client refetches.
 - 20 s heartbeat comment frames to survive proxies.
-- `origin` (`web|cli|tui|agent|core`) comes from a client header `X-Lewnotes-Client` so a client can ignore its own echo.
+- `origin` (`web|cli|agent|core`) comes from a client header `X-Lewnotes-Client` so a client can ignore its own echo.
 - The web UI uses this to refresh sidebar, open editor, and search results without polling.
 
 ### 10.9 Concurrency model (decision #15)
@@ -486,7 +527,7 @@ Mechanics:
 Single account. Two credential types, one authorization check:
 
 - **Session** (web): opaque 32-byte session ID in an `HttpOnly; Secure; SameSite=Lax; Path=/` cookie, 30-day sliding expiry, row in `sessions`, revoked on logout/password change. The database stores `sha256(session_id)` rather than the cookie value, so a leaked database does not hand over live sessions; each session also carries a CSRF token compared against `X-Lewnotes-CSRF` on cookie-authenticated mutations.
-- **Device token** (CLI/TUI/agents): long-lived bearer token, hashed at rest, listed and revoked in the web UI.
+- **Device token** (CLI/agents): long-lived bearer token, hashed at rest, listed and revoked in the web UI.
 
 Both resolve to the same `user_id`; there are no roles. CSRF: `SameSite=Lax` plus a double-submit token header (`X-Lewnotes-CSRF`) on state-changing cookie-authenticated requests. CORS: same-origin only by default, `auth.allowed_origins` for exceptions.
 
@@ -495,9 +536,9 @@ Both resolve to the same `user_id`; there are no roles. CSRF: `SameSite=Lax` plu
 1. `GET /api/v1/auth/status` → `setup_required: true` when `users` is empty.
 2. Web shows a setup screen: instance name + password (+ confirm), with a strength meter.
 3. `POST /auth/setup` creates the user with argon2id (`m=64MiB, t=3, p=2`, 16-byte salt, 32-byte key) inside a transaction that re-checks emptiness, so a race cannot create two owners.
-4. Setup is then permanently disabled (`setup_required:false`); CLI/TUI in an unconfigured instance print a "visit the web UI to finish setup" message rather than offering setup themselves.
+4. Setup is then permanently disabled (`setup_required:false`). The default CLI login path points at the web UI; headless installs use the explicit `lewnotes setup` path below.
 
-Why not CLI setup: the web UI is the trust root and the only place a browser TLS certificate is visible to the owner.
+For headless installs (`server.web = false` or `-no-web`), `POST /api/v1/auth/setup` accepts an optional `device_name`. When present it also returns a one-time `device_token`, and `lewnotes setup <server>` stores the first device token in one step so a web-less instance is immediately reachable from the CLI. Web setup remains the default and preferred path because the browser is where the owner can inspect the TLS certificate; CLI setup is explicit, rate-limited, and still one-shot.
 
 ### 11.3 The device token format — and the "where is the server?" problem
 
@@ -561,13 +602,13 @@ Flow rules:
 - Verification is `GET /api/v1/auth/me`; on failure the token is not stored.
 - Fully non-interactive: `lewnotes login --server https://… --token-stdin --json` (agents/CI).
 - Token storage: `~/.config/lewnotes/config.toml` with `0600`, or the OS keyring with `--keyring`. Env var `LEWNOTES_TOKEN` overrides stored config (preferred for agents). `lewnotes logout` deletes the local credential and, with `--revoke`, calls the API to revoke that token server-side.
-- The CLI/TUI share this one implementation because they are the same binary.
+- The CLI uses this one implementation.
 
 ### 11.5 Web token page
 
 `/settings/tokens`: device list table (name, prefix, created, last used, client), "Create token" dialog that shows the full token once with a copy button, a warning that it is unrecoverable, and per-row "Revoke". Also `DEVICE NAME` is prefilled from the browser/OS. The normal path is `lewnotes login`, which creates a token here after browser approval; the page copy leads with that.
 
-`/settings/instance` (S5b): the effective public URL — the origin embedded in tokens and login links. The owner types or accepts the browser's origin, and **Test** pings `GET <url>/api/v1/health` before saving, reporting the version, instance name, and whether setup is complete. `server.public_url` / `LEWNOTES_PUBLIC_URL` in config wins and renders read-only; otherwise the value lives in the `settings` table. The page also shows `server.listen` and `auth.trust_proxy`, and a **Connect a machine** block with the copyable `lewnotes login <public-url>` command.
+`/settings/instance` (S5b): the instance name — shown in the shell, browser title, and CLI output, renamed through `PATCH /api/v1/settings` with `instance_name` — and the effective public URL — the origin embedded in tokens and login links. The owner types or accepts the browser's origin, and **Test** pings `GET <url>/api/v1/health` before saving, reporting the version, instance name, and whether setup is complete. `server.public_url` / `LEWNOTES_PUBLIC_URL` in config wins and renders read-only; otherwise the value lives in the `settings` table. The page also shows `server.listen` and `auth.trust_proxy`, and a **Connect a machine** block with the copyable `lewnotes login <public-url>` command.
 
 The sidebar footer exposes these as a single **Settings** dialog with a vertical Instance/Tokens nav. Both hosts render the same panel components, so the modal cannot drift from the pages. The sidebar header links back to **All notes**.
 
@@ -591,7 +632,7 @@ The sidebar footer exposes these as a single **Settings** dialog with a vertical
 - **shadcn-svelte** components on **Tailwind 4**; dark-first with a light theme.
 - **Editor:** S4b ships a plain textarea with Write/Preview tabs and a marked + DOMPurify preview. **CodeMirror 6** (markdown language, wikilink autocomplete, `[[` completion backed by `GET /notes?limit=20&q=`), remark/rehype preview, and optional KaTeX remain follow-ups.
 - **TanStack Query (svelte-query)** or a small hand-rolled fetch layer driven by the generated OpenAPI client; SSE invalidates queries.
-- Excalidraw loaded lazily on whiteboard routes only (it is heavy).
+- Excalidraw is loaded lazily through a small React mount helper on whiteboard routes and in notes with `.excalidraw` embeds (it is heavy). Fonts are self-hosted under `/excalidraw/`.
 
 ### 12.2 Screens
 
@@ -602,11 +643,11 @@ The sidebar footer exposes these as a single **Settings** dialog with a vertical
 | `/` | Note list/tree + last-edited, quick capture box |
 | `/n/<path>` | Note view/edit: editor ⇄ preview, backlinks panel, tags, "move/rename" dialog, conflict banner on `412` |
 | `/todos` | Todo views: by project, context, priority, due; inline complete/toggle; mobile-friendly list |
-| `/w/<path>` | Excalidraw editor |
+| `/w/<path>` | Excalidraw editor; double-click the title or use Rename to move it |
 | `/search` | Full result page; also ⌘K palette overlay |
 | `/settings` | Devices/tokens, password change, instance info, index status/rescan |
 | `/settings/tokens` | The token issuance page used by the CLI flow |
-| `/settings/instance` | Public URL + health validation + "Connect a machine" command |
+| `/settings/instance` | Instance name + public URL + health validation + "Connect a machine" command |
 | `/cli` | Headless device-code entry; resolves and forwards to the authorize panel |
 | `/cli/authorize` | Browser approval panel for a pending CLI login |
 
@@ -636,12 +677,14 @@ Must be written before UI implementation and contain:
 
 ## 13. CLI (decisions #8/#24)
 
-Single binary `lewnotes`, TUI included as a subcommand. Every command supports `--json`.
+Single binary `lewnotes`. Every command supports `--json`. A TUI is out of scope for v1 and may return later.
 
 ### 13.1 Command surface (v1)
 
 ```
+lewnotes setup [server] [--instance-name] [--device-name] [--password-stdin]
 lewnotes login | logout | whoami | config get|set
+lewnotes token list | create <name> | revoke <id>
 lewnotes note list [--path-prefix] [--tag] [--sort] [--json]
 lewnotes note show <ref>            # ref = id, path, or [[wikilink]] text
 lewnotes note new <title|path> [--body|--body-file|-] [--folder] [--json]
@@ -658,9 +701,8 @@ lewnotes todo undone <file>:<line>
 lewnotes todo edit <file>:<line> --set due=2026-01-12 --add-context errands
 lewnotes todo projects | contexts
 lewnotes attach <file> [--folder]
-lewnotes board list|new <path>|show <ref>
+lewnotes board list|new <path>|show <ref>|info <ref>|replace <ref> (--file PATH|--stdin) --etag ETAG|mv <ref> <new-path> [--no-rewrite]|rm <ref> [--yes]
 lewnotes index rescan [--full] | index status
-lewnotes tui
 lewnotes skills print            # emits the agent SKILL.md to stdout
 lewnotes completion bash|zsh|fish
 ```
@@ -678,16 +720,9 @@ Global flags: `--server`, `--token`, `--config`, `--json`, `--no-color`, `--quie
 - `lewnotes skills print` (or `lewnotes skills install --dir .agents/skills`) ships a `lewnotes-cli` skill: when to use lewnotes, the login env-var pattern, read-before-write, `If-Match`/ETag handling, ref syntax, todo addressing, and safety rules (no bulk deletes, prefer `note append`/`PATCH` over full rewrites, always pass `--json`).
 - Destructive commands require `--yes` when stdin is not a TTY.
 
-### 13.3 TUI (decision #19)
+### 13.3 TUI (out of scope for v1, decision #19)
 
-Full reader/editor, not just capture:
-
-- **Bubble Tea** (charmbracelet) with `bubbles` components; `glamour` for rendered markdown; a textarea-based editor pane with vim-ish optional keybindings.
-- Layout: sidebar (tree, fuzzy filter) | editor/preview | right panel (backlinks, tags, links).
-- Fuzzy finder (`/` or `ctrl+k`), note switching without refetch storms, todo pane with inline completion, search results with preview.
-- Editing goes through the same client and `If-Match`; conflicts surface as a modal with reload/overwrite.
-- Excalidraw is out of scope in the terminal: `o` opens the drawing's URL in the browser.
-- Config: `theme`, `keymap` (`default`/`vim`), `editor.line_numbers`, `start_view` (`notes`/`todos`).
+The TUI was moved out of scope after S7. It may return later; the HTTP API and `cli/client` remain the intended foundation if it does. It is not part of the v1 build plan or acceptance criteria.
 
 ---
 
@@ -722,10 +757,10 @@ Initial skills: `lewnotes-cli` (shipped with the binary), `lewnotes-vault-format
 
 ### 15.1 Container
 
-- Multi-stage Dockerfile: `node:22` builds `web/` (static) → `golang:1.2x` builds `lewnotes-core` with the web dist embedded → runtime `gcr.io/distroless/static` (or `alpine` if a shell is needed for ops).
-- Runs as non-root (`UID 65532` or `1000`); `/data` volume holds vault + DB; `/data` must be writable.
-- Salted env: `LEWNOTES_VAULT=/data/vault`, `LEWNOTES_DATA_DIR=/data`, `LEWNOTES_LISTEN=:8080`.
-- `HEALTHCHECK` hits `/api/v1/health`. Image tagged `latest` + semver; multi-arch `amd64`/`arm64`.
+- Multi-stage Dockerfile: `node:22` builds the SPA from `web/` → `golang:1.26` builds `lewnotes-core` with that fresh web dist embedded → runtime `gcr.io/distroless/static-debian12:nonroot`.
+- Runs as non-root (`UID 65532`); `/data` volume holds vault + DB; `/data` must be writable.
+- Seeded env: `LEWNOTES_VAULT=/data/vault`, `LEWNOTES_DATA_DIR=/data`, `LEWNOTES_LISTEN=:8080`, `LEWNOTES_WEB=true`.
+- `HEALTHCHECK` hits `/api/v1/health`. Images publish multi-arch (`linux/amd64`, `linux/arm64`) to GHCR as `latest` and `vX.Y.Z`.
 - No CGO → the build needs no C toolchain and cross-compiles cleanly (the reason for `modernc.org/sqlite`).
 
 ### 15.2 Compose example
@@ -733,16 +768,22 @@ Initial skills: `lewnotes-cli` (shipped with the binary), `lewnotes-vault-format
 ```yaml
 services:
   lewnotes:
-    image: ghcr.io/<owner>/lewnotes:latest
+    image: ghcr.io/caleblewallen/lewnotes:latest
     restart: unless-stopped
     ports: ["8080:8080"]
     environment:
       LEWNOTES_VAULT: /data/vault
       LEWNOTES_DATA_DIR: /data
       LEWNOTES_TRUST_PROXY: "true"
+      LEWNOTES_PUBLIC_URL: https://notes.example.com
+      LEWNOTES_COOKIE_SECURE: "true"
+      LEWNOTES_WEB: "true"
     volumes:
-      - ./vault:/data/vault
-      - ./db:/data
+      - lewnotes-data:/data
+
+volumes:
+  lewnotes-data:
+    name: lewnotes-data
 ```
 
 ### 15.3 Config precedence
@@ -756,6 +797,7 @@ data_dir = "/data"
 trust_proxy = false
 public_url = ""            # only used to display/embed URLs when proxy headers are unavailable
 log_level = "info"
+web = true                 # serve the embedded SPA; false = API-only for headless CLI use
 
 [vault]
 path = "/data/vault"
@@ -785,7 +827,13 @@ cookie_secure = true
 allowed_origins = []
 ```
 
-### 15.4 Backup/ops
+### 15.4 CLI installation and agent skills
+
+The CLI is distributed as static GitHub release archives (`linux`/`darwin`/`windows` on `amd64`/`arm64`) plus `checksums.txt`. `scripts/install.sh` is published with each release; it detects the platform, downloads and verifies the archive, installs `lewnotes` to `~/.local/bin` (or `--bin-dir`), and offers to install the embedded `lewnotes-cli` skill. The prompt is read through `/dev/tty` so `curl | sh` still works; non-interactive runs use `--agents LIST`, `--no-skills`, or `--yes`.
+
+Skill destinations follow current agent conventions: Claude uses `~/.claude/skills`, Antigravity uses `~/.gemini/config/skills`, Aider Desk uses `~/.aider-desk/skills`, and OpenAI/Codex, Freebuff, OpenCode, Pi, and other `.agents`-compatible tools share `~/.agents/skills`.
+
+### 15.5 Backup/ops
 
 - Backing up the vault directory is sufficient for content; back up `lewnotes.db` too to keep tokens/sessions (or accept re-login).
 - `GET /api/v1/index/status` and structured logs (`slog`, JSON) are the observability story; document `docker logs` + optional Prometheus metrics as future work.
@@ -805,7 +853,7 @@ allowed_origins = []
 | **M5** | Web UI: SPA shell embedded, notes tree/editor/preview, backlinks, ⌘K search, login/setup, tokens page, SSE live updates | Playwright smoke: create → edit → conflict → search |
 | **M6** | Todos: parser/serializer with byte-fidelity goldens, todo API, todo CLI, todo web view | Round-trip property test over a corpus of odd lines |
 | **M7** | Whiteboards: storage API, inline render, editor route | Save/load round-trip of a fixture scene |
-| **M8** | TUI: read/edit/search/todos | Manual script of key paths; no API-only features in TUI |
+| **M8** | TUI — deferred, out of scope for v1 | May return later; not part of v1 acceptance |
 | **M9** | Hardening: docs, backups, security headers, release pipeline | First tagged image |
 
 ---

@@ -169,6 +169,13 @@ remains the escape hatch if it ever lands.
 
 ### 4.1 Browser loopback — default on a desktop
 
+> **Update 2026-12-23:** The CLI no longer registers a loopback `redirect_uri` or binds a local
+> listener. The browser stays on `/cli/authorize`, which shows its in-page "Device approved" outcome,
+> while the CLI finishes through polling. The server still accepts an optional loopback `redirect_uri`
+> for API compatibility. This removes the `http://127.0.0.1:<port>/cb` redirect, which dead-ended or
+> confused users whenever the browser was not on the CLI host (for example a remote server accessed
+> over SSH).
+
 1. CLI resolves the server URL (`--server` / `LEWNOTES_SERVER` / config). If none, one prompt, then it
    is remembered. It probes `GET /api/v1/health` and refuses if `setup_required`.
 2. CLI binds `127.0.0.1:0` (random port), path `/cb`, and generates:

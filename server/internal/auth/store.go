@@ -149,6 +149,23 @@ func (s *Store) SetPasswordHash(ctx context.Context, userID, hash string) error 
 	return nil
 }
 
+// SetInstanceName updates the owner-visible instance name.
+func (s *Store) SetInstanceName(ctx context.Context, userID, name string) error {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE users SET instance_name = ?, updated_at = unixepoch() WHERE id = ?`, name, userID)
+	if err != nil {
+		return fmt.Errorf("update instance name: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update instance name rows: %w", err)
+	}
+	if n == 0 {
+		return ErrNoUser
+	}
+	return nil
+}
+
 // CreateSession inserts a session row.
 func (s *Store) CreateSession(ctx context.Context, sess StoredSession) error {
 	if _, err := s.db.ExecContext(ctx, `

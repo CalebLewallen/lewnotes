@@ -1,0 +1,23 @@
+# Local development compose file: builds the image from this checkout and
+# bind-mounts ../data so the vault and SQLite file are easy to inspect.
+#
+#   docker compose -f docker/docker-compose.dev.yml up --build
+
+services:
+  lewnotes:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: lewnotes:dev
+    restart: unless-stopped
+    ports:
+      - "${LEWNOTES_PORT:-8080}:8080"
+    environment:
+      LEWNOTES_VAULT: /data/vault
+      LEWNOTES_DATA_DIR: /data
+      LEWNOTES_LISTEN: ":8080"
+      LEWNOTES_TRUST_PROXY: "false"
+      LEWNOTES_COOKIE_SECURE: "false"
+      LEWNOTES_WEB: "true"
+    volumes:
+      - ../data:/data

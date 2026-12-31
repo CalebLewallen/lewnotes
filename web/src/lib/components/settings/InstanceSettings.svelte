@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { invalidateAll } from '$app/navigation';
 	import { onMount } from 'svelte';
 
 	import { api, ApiError, type InstanceSettings, type ProbeResult } from '#lib/api';
@@ -16,16 +17,22 @@
 
 	let settings = $state<InstanceSettings | null>(null);
 	let draft = $state('');
+	let nameDraft = $state('');
 	let loading = $state(true);
 	let loadError = $state('');
 	let testing = $state(false);
 	let saving = $state(false);
+	let renaming = $state(false);
 	let actionError = $state('');
+	let renameError = $state('');
 	let probe = $state<ProbeResult | null>(null);
 	let copied = $state(false);
 
 	const fromConfig = $derived(settings?.source === 'config');
 	const dirty = $derived(settings !== null && draft.replace(/\/+$/, '') !== settings.public_url);
+	const nameDirty = $derived(
+		settings !== null && nameDraft.trim() !== (settings.instance_name ?? '')
+	);
 
 	onMount(load);
 
@@ -35,10 +42,34 @@
 		try {
 			settings = await api.getSettings(fetch);
 			draft = settings.public_url;
+			nameDraft = settings.instance_name ?? '';
 		} catch (error) {
 			loadError = error instanceof ApiError ? error.message : 'Could not load instance settings.';
 		} finally {
 			loading = false;
+		}
+	}
+
+	async function renameInstance() {
+		if (!settings || renaming) return;
+		const name = nameDraft.trim();
+		if (!name) {
+			renameError = 'Enter an instance name.';
+			return;
+		}
+		renaming = true;
+		renameError = '';
+		try {
+			const updated = await api.renameInstance(fetch, name);
+			settings = updated;
+			nameDraft = updated.instance_name ?? '';
+			toast('Instance name saved.');
+			void invalidateAll();
+		} catch (error) {
+			renameError =
+				error instanceof ApiError ? error.message : 'Could not rename the instance.';
+		} finally {
+			renaming = false;
 		}
 	}
 
@@ -111,6 +142,39 @@
 	<Button variant="outline" class="mt-3" onclick={load}>Retry</Button>
 {:else if settings}
 	<div class="space-y-8">
+		<form class="space-y-5" onsubmit={(event) => { event.preventDefault(); void renameInstance(); }}>
+			<Field.Field>
+				<Field.Label for="instance-name">Instance name</Field.Label>
+				<div class="flex flex-col gap-2 sm:flex-row">
+					<Input
+						id="instance-name"
+						bind:value={nameDraft}
+						disabled={renaming}
+						maxlength={64}
+						placeholder="lewnotes"
+						autocomplete="off"
+						spellcheck="false"
+						class="text-sm sm:flex-1"
+					/>
+					<Button
+						type="submit"
+						disabled={renaming || nameDraft.trim() === '' || !nameDirty}
+					>
+						{renaming ? 'Saving…' : 'Save name'}
+					</Button>
+				</div>
+				<Field.Description>
+					Shown in the sidebar, browser tab, and CLI login prompts.
+				</Field.Description>
+			</Field.Field>
+			{#if renameError}
+				<Alert.Root variant="destructive">
+					<Alert.Title>Could not rename the instance</Alert.Title>
+					<Alert.Description>{renameError}</Alert.Description>
+				</Alert.Root>
+			{/if}
+		</form>
+
 		{#if settings.source === 'derived'}
 			<Alert.Root>
 				<Alert.Title>No public URL is set</Alert.Title>
@@ -160,7 +224,7 @@
 					role="status"
 					aria-live="polite"
 				>
-					<p class="font-medium text-emerald-400">
+					<p class="font-medium text-emerald-600 dark:text-emerald-400">
 						Reachable — lewnotes {probe.version || 'unknown version'}
 						<span class="text-muted-foreground font-normal"
 							>({probe.latency_ms.toFixed(0)} ms)</span

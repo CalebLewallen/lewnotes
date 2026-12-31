@@ -13,6 +13,9 @@ trust_proxy = false
 # Used to display/embed absolute URLs when proxy headers are unavailable.
 public_url = ""
 log_level = "info"
+# Serve the embedded web UI. Set false (LEWNOTES_WEB=false or -no-web) for an
+# API-only instance managed from the CLI or another client.
+web = true
 
 [vault]
 path = "/data/vault"

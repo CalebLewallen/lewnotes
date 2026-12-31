@@ -8,9 +8,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/caleblewallen/lewnotes/server/internal/boards"
 	"github.com/caleblewallen/lewnotes/server/internal/index"
 	"github.com/caleblewallen/lewnotes/server/internal/notes"
 	"github.com/caleblewallen/lewnotes/server/internal/search"
+	"github.com/caleblewallen/lewnotes/server/internal/todos"
 )
 
 func notesAvailable(w http.ResponseWriter, r *http.Request, opts Options) bool {
@@ -159,6 +161,36 @@ func handleMoveDir(opts Options) http.HandlerFunc {
 			writeNoteError(w, r, opts, err)
 			return
 		}
+		writeJSON(w, http.StatusOK, result)
+	}
+}
+
+func handleGetDir(opts Options) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !notesAvailable(w, r, opts) {
+			return
+		}
+		info, err := opts.Notes.DirInfo(r.Context(), r.PathValue("path"))
+		if err != nil {
+			writeNoteError(w, r, opts, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, info)
+	}
+}
+
+func handleDeleteDir(opts Options) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !notesAvailable(w, r, opts) {
+			return
+		}
+		result, err := opts.Notes.DeleteDir(withOrigin(r).Context(), r.PathValue("path"), r.Header.Get("If-Match"))
+		if err != nil {
+			writeNoteError(w, r, opts, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, result)
 	}
 }
@@ -387,6 +419,27 @@ func handleFile(opts Options) http.HandlerFunc {
 	}
 }
 
+type searchHit struct {
+	ID       string        `json:"id,omitempty"`
+	Path     string        `json:"path"`
+	Title    string        `json:"title"`
+	Snippet  string        `json:"snippet"`
+	Tags     []string      `json:"tags"`
+	Type     string        `json:"type"`
+	Line     int           `json:"line,omitempty"`
+	LineHash string        `json:"line_hash,omitempty"`
+	Raw      string        `json:"raw,omitempty"`
+	Fields   *todos.Fields `json:"fields,omitempty"`
+}
+
+func writeSearchPage(w http.ResponseWriter, hits any, count, total, offset int) {
+	status := map[string]any{"hits": hits, "total": total}
+	if next := offset + count; next < total {
+		status["next_cursor"] = notes.EncodeCursor(next)
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
 func handleSearch(opts Options) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !notesAvailable(w, r, opts) {
@@ -420,6 +473,60 @@ func handleSearch(opts Options) http.HandlerFunc {
 			}
 		}
 
+		if query.TodoMode() {
+			if len(query.Tags) > 0 || len(query.NegTags) > 0 || len(query.Is) > 0 ||
+				len(query.Has) > 0 || len(query.NegHas) > 0 {
+				writeProblem(w, r, http.StatusBadRequest, "invalid_query",
+					"todo searches support text, path:, todo:, project:, context:, and -text only")
+				return
+			}
+			if opts.Todos == nil {
+				writeProblem(w, r, http.StatusServiceUnavailable, "todos_unavailable", "The todo service is not available.")
+				return
+			}
+			filter := todos.SearchFilter{
+				Text:        query.FTSMatch(),
+				Statuses:    query.Todo,
+				NegStatuses: query.NegTodo,
+				Projects:    query.Projects,
+				NegProjects: query.NegProjects,
+				Contexts:    query.Contexts,
+				NegContexts: query.NegContexts,
+				Limit:       limit,
+				Offset:      offset,
+			}
+			if len(query.Paths) > 0 {
+				filter.PathPrefix = query.Paths[0]
+			}
+			result, err := opts.Todos.Search(r.Context(), filter)
+			if err != nil {
+				opts.Logger.Error("todo search failed", "error", err)
+				writeProblem(w, r, http.StatusInternalServerError, "search_failed", "The search failed.")
+				return
+			}
+			hits := make([]searchHit, 0, len(result.Hits))
+			for _, hit := range result.Hits {
+				title := hit.Fields.Description
+				if title == "" {
+					title = hit.Raw
+				}
+				fields := hit.Fields
+				hits = append(hits, searchHit{
+					Path:     hit.Path,
+					Title:    title,
+					Snippet:  hit.Snippet,
+					Tags:     []string{},
+					Type:     "todo",
+					Line:     hit.Line,
+					LineHash: hit.LineHash,
+					Raw:      hit.Raw,
+					Fields:   &fields,
+				})
+			}
+			writeSearchPage(w, hits, len(hits), result.Total, offset)
+			return
+		}
+
 		filter := index.SearchFilter{
 			Match:  query.FTSMatch(),
 			Limit:  limit,
@@ -437,18 +544,53 @@ func handleSearch(opts Options) http.HandlerFunc {
 		if len(query.Has) == 1 {
 			filter.Kind = "embed"
 		}
-		hits, total, err := opts.Index.Search(r.Context(), filter)
+		hits, noteTotal, err := opts.Index.Search(r.Context(), filter)
 		if err != nil {
-			opts.Logger.Error("search failed", "error", err)
+			opts.Logger.Error("search failed", "error", err, "path", r.URL.Path)
 			writeProblem(w, r, http.StatusInternalServerError, "search_failed", "The search failed.")
 			return
 		}
-		status := map[string]any{"hits": hits, "total": total}
-		if next := offset + len(hits); next < total {
-			status["next_cursor"] = notes.EncodeCursor(next)
+		total := noteTotal
+		if searchIncludesWhiteboards(query) {
+			positive, negative := query.SubstringTerms()
+			boardFilter := index.WhiteboardSearchFilter{
+				Terms:    positive,
+				NegTerms: negative,
+				Limit:    1,
+			}
+			if len(query.Paths) > 0 {
+				boardFilter.PathPrefix = query.Paths[0]
+			}
+			_, boardTotal, err := opts.Index.SearchWhiteboards(r.Context(), boardFilter)
+			if err != nil {
+				opts.Logger.Error("whiteboard search failed", "error", err, "path", r.URL.Path)
+				writeProblem(w, r, http.StatusInternalServerError, "search_failed", "The search failed.")
+				return
+			}
+			total += boardTotal
+			if boardTotal > 0 && limit > 0 && len(hits) < limit {
+				boardFilter.Limit = limit - len(hits)
+				if offset > noteTotal {
+					boardFilter.Offset = offset - noteTotal
+				}
+				boardHits, _, err := opts.Index.SearchWhiteboards(r.Context(), boardFilter)
+				if err != nil {
+					opts.Logger.Error("whiteboard search failed", "error", err, "path", r.URL.Path)
+					writeProblem(w, r, http.StatusInternalServerError, "search_failed", "The search failed.")
+					return
+				}
+				hits = append(hits, boardHits...)
+			}
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeSearchPage(w, hits, len(hits), total, offset)
 	}
+}
+
+// searchIncludesWhiteboards reports whether a note-mode query can match
+// whiteboards. Tags, link states, and embed flags are note-only metadata.
+func searchIncludesWhiteboards(q search.Query) bool {
+	return len(q.Tags) == 0 && len(q.NegTags) == 0 && len(q.Is) == 0 &&
+		len(q.Has) == 0 && len(q.NegHas) == 0
 }
 
 func handleMeta(opts Options) http.HandlerFunc {
@@ -463,9 +605,10 @@ func handleMeta(opts Options) http.HandlerFunc {
 			"version":       opts.Version,
 			"instance_name": instance,
 			"limits": map[string]any{
-				"max_note_bytes": notes.DefaultMaxBytes,
+				"max_note_bytes":       notes.DefaultMaxBytes,
+				"max_whiteboard_bytes": boards.DefaultMaxBytes,
 			},
-			"features": []string{"notes", "wikilinks", "search", "tree", "directories", "sse"},
+			"features": []string{"notes", "wikilinks", "search", "tree", "directories", "attachments", "whiteboards", "todos", "trash", "sse"},
 		})
 	}
 }

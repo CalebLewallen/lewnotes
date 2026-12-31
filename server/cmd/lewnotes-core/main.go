@@ -16,13 +16,18 @@ import (
 	"time"
 
 	"github.com/caleblewallen/lewnotes/server/internal/api"
+	"github.com/caleblewallen/lewnotes/server/internal/attachments"
 	"github.com/caleblewallen/lewnotes/server/internal/auth"
+	"github.com/caleblewallen/lewnotes/server/internal/boards"
 	"github.com/caleblewallen/lewnotes/server/internal/clilogin"
 	"github.com/caleblewallen/lewnotes/server/internal/config"
 	"github.com/caleblewallen/lewnotes/server/internal/events"
 	"github.com/caleblewallen/lewnotes/server/internal/index"
 	"github.com/caleblewallen/lewnotes/server/internal/notes"
+	"github.com/caleblewallen/lewnotes/server/internal/prefs"
 	"github.com/caleblewallen/lewnotes/server/internal/settings"
+	"github.com/caleblewallen/lewnotes/server/internal/todos"
+	"github.com/caleblewallen/lewnotes/server/internal/trash"
 	"github.com/caleblewallen/lewnotes/server/internal/vault"
 	"github.com/caleblewallen/lewnotes/server/internal/version"
 )
@@ -43,6 +48,7 @@ func run() error {
 		showVersion = flag.Bool("version", false, "print version and exit")
 		healthcheck = flag.Bool("healthcheck", false, "probe the local health endpoint and exit")
 		rebuild     = flag.Bool("rebuild-index", false, "rescan every note on startup")
+		noWeb       = flag.Bool("no-web", false, "disable the embedded web UI and serve only the API")
 	)
 	flag.Parse()
 
@@ -70,6 +76,9 @@ func run() error {
 	}
 	if *dataDir != "" {
 		cfg.Server.DataDir = *dataDir
+	}
+	if *noWeb {
+		cfg.Server.Web = false
 	}
 	if err := cfg.Normalize(); err != nil {
 		return err
@@ -116,6 +125,7 @@ func run() error {
 	}
 
 	settingsStore := settings.NewStore(ix.DB())
+	prefsStore := prefs.NewStore(ix.DB())
 	cliLogin, err := clilogin.NewService(clilogin.Options{DB: ix.DB(), Auth: authService})
 	if err != nil {
 		return err
@@ -145,8 +155,37 @@ func run() error {
 		Logger:      logger,
 		Attachments: cfg.Vault.Attachments,
 	})
+	attachmentService := attachments.New(attachments.Options{
+		Vault:        v,
+		Index:        ix,
+		Events:       hub,
+		Logger:       logger,
+		Folder:       cfg.Vault.Attachments,
+		MaxBytes:     int64(cfg.Attachments.MaxSizeMB) << 20,
+		AllowedMIME:  cfg.Attachments.AllowedMIME,
+		NameStrategy: cfg.Attachments.NameStrategy,
+	})
+	boardService := boards.New(boards.Options{
+		Vault:  v,
+		Index:  ix,
+		Notes:  noteService,
+		Events: hub,
+		Logger: logger,
+	})
+	todoService := todos.New(todos.Options{
+		Vault:  v,
+		Notes:  noteService,
+		Index:  ix,
+		Events: hub,
+		Logger: logger,
+		Globs:  cfg.Todos.Globs,
+	})
 
 	scanner := index.NewScanner(v, ix, logger)
+	scanner.AddPostScan(attachmentService.SyncIndex)
+	scanner.AddPostScan(boardService.SyncIndex)
+	scanner.AddPostScan(todoService.SyncIndex)
+	trashService := trash.New(trash.Options{Vault: v, Scanner: scanner, Events: hub, Logger: logger})
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
@@ -160,25 +199,32 @@ func run() error {
 		"vault", v.Root(),
 		"database", dbPath,
 		"listen", cfg.Server.Listen,
+		"web", cfg.Server.Web,
 		"config", cfg.Source,
 	)
 
 	srv := &http.Server{
 		Addr: cfg.Server.Listen,
 		Handler: api.NewRouter(api.Options{
-			Version:    version.Version,
-			Started:    time.Now(),
-			Logger:     logger,
-			Index:      ix,
-			Scanner:    scanner,
-			Auth:       authService,
-			Notes:      noteService,
-			Events:     hub,
-			Settings:   settingsStore,
-			CLILogin:   cliLogin,
-			TrustProxy: cfg.Server.TrustProxy,
-			PublicURL:  cfg.Server.PublicURL,
-			Listen:     cfg.Server.Listen,
+			Version:     version.Version,
+			Started:     time.Now(),
+			Logger:      logger,
+			Index:       ix,
+			Scanner:     scanner,
+			Auth:        authService,
+			Notes:       noteService,
+			Attachments: attachmentService,
+			Boards:      boardService,
+			Todos:       todoService,
+			Trash:       trashService,
+			Events:      hub,
+			Settings:    settingsStore,
+			Prefs:       prefsStore,
+			CLILogin:    cliLogin,
+			TrustProxy:  cfg.Server.TrustProxy,
+			PublicURL:   cfg.Server.PublicURL,
+			Listen:      cfg.Server.Listen,
+			DisableWeb:  !cfg.Server.Web,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -200,6 +246,10 @@ func run() error {
 	case <-ctx.Done():
 		logger.Info("shutting down")
 	}
+
+	// Shutdown waits for active handlers and does not cancel their request
+	// contexts, so close open SSE streams first to unblock them.
+	hub.Close()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

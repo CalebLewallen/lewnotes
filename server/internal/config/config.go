@@ -54,6 +54,8 @@ type Server struct {
 	TrustProxy bool   `toml:"trust_proxy"`
 	PublicURL  string `toml:"public_url"`
 	LogLevel   string `toml:"log_level"`
+	// Web serves the embedded SPA at /. Set false for an API-only instance.
+	Web bool `toml:"web"`
 }
 
 type Vault struct {
@@ -98,6 +100,7 @@ func Default() *Config {
 			Listen:   ":8080",
 			DataDir:  "./data",
 			LogLevel: "info",
+			Web:      true,
 		},
 		Vault: Vault{
 			Path:        "./vault",
@@ -187,6 +190,14 @@ func applyEnv(cfg *Config, sources map[string]string) error {
 		{"LEWNOTES_LISTEN", "server.listen", func(v string) error { cfg.Server.Listen = v; return nil }},
 		{"LEWNOTES_DATA_DIR", "server.data_dir", func(v string) error { cfg.Server.DataDir = v; return nil }},
 		{"LEWNOTES_LOG_LEVEL", "server.log_level", func(v string) error { cfg.Server.LogLevel = v; return nil }},
+		{"LEWNOTES_WEB", "server.web", func(v string) error {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return err
+			}
+			cfg.Server.Web = b
+			return nil
+		}},
 		{"LEWNOTES_PUBLIC_URL", "server.public_url", func(v string) error { cfg.Server.PublicURL = v; return nil }},
 		{"LEWNOTES_TRUST_PROXY", "server.trust_proxy", func(v string) error {
 			b, err := strconv.ParseBool(v)

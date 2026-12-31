@@ -138,7 +138,7 @@
 					</NativeSelect>
 
 					{#if row.kind === 'boolean'}
-						<label class="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-xs text-neutral-300">
+						<label class="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-xs text-foreground">
 							<Checkbox bind:checked={row.boolean} aria-label="Property value" />
 							<span>{row.boolean ? 'true' : 'false'}</span>
 						</label>

@@ -1,1 +1,0 @@
-export{r as html}from"./BDIcF1TS.js";

@@ -1,0 +1,1 @@
+export{r as html}from"./CIS6-Mn7.js";

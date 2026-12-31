@@ -59,6 +59,60 @@ func scanNote(row rowScanner) (Note, error) {
 	return n, nil
 }
 
+// ProjectNote is a note that plays the project role via frontmatter
+// `project: <key>`.
+type ProjectNote struct {
+	Key   string
+	ID    string
+	Path  string
+	Title string
+}
+
+// NormalizeProjectKey canonicalizes a project key for matching against todo
+// +project tokens. Invalid keys return "".
+func NormalizeProjectKey(value string) string {
+	key := strings.ToLower(strings.TrimSpace(value))
+	key = strings.TrimPrefix(key, "+")
+	if key == "" || strings.ContainsAny(key, " \t\r\n") {
+		return ""
+	}
+	return key
+}
+
+// ProjectNotes returns notes whose frontmatter declares a project key, ordered
+// by path so duplicate keys resolve deterministically.
+func (ix *Index) ProjectNotes(ctx context.Context) ([]ProjectNote, error) {
+	rows, err := ix.db.QueryContext(ctx, `SELECT id, path, title, frontmatter FROM notes ORDER BY path`)
+	if err != nil {
+		return nil, fmt.Errorf("list project notes: %w", err)
+	}
+	defer rows.Close()
+	out := []ProjectNote{}
+	for rows.Next() {
+		var (
+			id, path, title string
+			raw             string
+			frontmatter     map[string]any
+		)
+		if err := rows.Scan(&id, &path, &title, &raw); err != nil {
+			return nil, fmt.Errorf("scan project note: %w", err)
+		}
+		if raw != "" {
+			_ = json.Unmarshal([]byte(raw), &frontmatter)
+		}
+		value, ok := frontmatter["project"].(string)
+		if !ok {
+			continue
+		}
+		key := NormalizeProjectKey(value)
+		if key == "" {
+			continue
+		}
+		out = append(out, ProjectNote{Key: key, ID: id, Path: path, Title: title})
+	}
+	return out, rows.Err()
+}
+
 // ListFilter narrows a note list.
 type ListFilter struct {
 	PathPrefix string

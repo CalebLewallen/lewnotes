@@ -1,0 +1,26 @@
+{
+  "ok": true,
+  "data": [
+    {
+      "path": "todo.md",
+      "line": 4,
+      "line_hash": "b974a8a570a4dbc4d6f91eeba815125db3e7ce943c0b05b59c0ca83ecea9735d",
+      "raw": "Call plumber +home @errands due:2026-01-12",
+      "fields": {
+        "completed": false,
+        "description": "Call plumber +home @errands due:2026-01-12",
+        "projects": [
+          "home"
+        ],
+        "contexts": [
+          "errands"
+        ],
+        "due": "2026-01-12",
+        "metadata": {
+          "due": "2026-01-12"
+        }
+      }
+    }
+  ],
+  "warnings": []
+}

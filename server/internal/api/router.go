@@ -11,12 +11,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/caleblewallen/lewnotes/server/internal/attachments"
 	"github.com/caleblewallen/lewnotes/server/internal/auth"
+	"github.com/caleblewallen/lewnotes/server/internal/boards"
 	"github.com/caleblewallen/lewnotes/server/internal/clilogin"
 	"github.com/caleblewallen/lewnotes/server/internal/events"
 	"github.com/caleblewallen/lewnotes/server/internal/index"
 	"github.com/caleblewallen/lewnotes/server/internal/notes"
+	"github.com/caleblewallen/lewnotes/server/internal/prefs"
 	"github.com/caleblewallen/lewnotes/server/internal/settings"
+	"github.com/caleblewallen/lewnotes/server/internal/todos"
+	"github.com/caleblewallen/lewnotes/server/internal/trash"
 	"github.com/caleblewallen/lewnotes/server/internal/webui"
 )
 
@@ -28,15 +33,21 @@ type Options struct {
 	Index   *index.Index
 	Scanner *index.Scanner
 
-	Auth     *auth.Service
-	Notes    *notes.Service
-	Events   *events.Hub
-	Settings *settings.Store
-	CLILogin *clilogin.Service
+	Auth        *auth.Service
+	Notes       *notes.Service
+	Attachments *attachments.Service
+	Boards      *boards.Service
+	Todos       *todos.Service
+	Trash       *trash.Service
+	Events      *events.Hub
+	Settings    *settings.Store
+	Prefs       *prefs.Store
+	CLILogin    *clilogin.Service
 
 	TrustProxy bool
 	PublicURL  string
 	Listen     string
+	DisableWeb bool
 
 	LoginLimiter    *auth.Limiter
 	VerifyLimiter   *auth.Limiter
@@ -95,6 +106,9 @@ func buildRoutes(opts Options) []routeSpec {
 		{"PATCH", "/api/v1/settings", handleUpdateSettings(opts)},
 		{"POST", "/api/v1/settings/validate", handleValidateServer(opts)},
 
+		{"GET", "/api/v1/prefs", handleGetPrefs(opts)},
+		{"PATCH", "/api/v1/prefs", handleUpdatePrefs(opts)},
+
 		{"POST", "/api/v1/cli/login", handleCreateCLILogin(opts)},
 		{"GET", "/api/v1/cli/login/{id}", handlePollCLILogin(opts)},
 		{"DELETE", "/api/v1/cli/login/{id}", handleCancelCLILogin(opts)},
@@ -116,9 +130,31 @@ func buildRoutes(opts Options) []routeSpec {
 
 		{"POST", "/api/v1/dirs", handleCreateDir(opts)},
 		{"POST", "/api/v1/dirs/move", handleMoveDir(opts)},
+		{"GET", "/api/v1/dirs/{path...}", handleGetDir(opts)},
+		{"DELETE", "/api/v1/dirs/{path...}", handleDeleteDir(opts)},
 		{"GET", "/api/v1/tree", handleTree(opts)},
 		{"GET", "/api/v1/files/{path...}", handleFile(opts)},
+		{"POST", "/api/v1/attachments", handleUploadAttachment(opts)},
+		{"GET", "/api/v1/attachments", handleListAttachments(opts)},
+		{"GET", "/api/v1/attachments/{path...}", handleGetAttachment(opts)},
+		{"DELETE", "/api/v1/attachments/{path...}", handleDeleteAttachment(opts)},
+		{"GET", "/api/v1/whiteboards", handleListWhiteboards(opts)},
+		{"POST", "/api/v1/whiteboards", handleCreateWhiteboard(opts)},
+		{"POST", "/api/v1/whiteboards/move", handleMoveWhiteboard(opts)},
+		{"GET", "/api/v1/whiteboards/{path...}", handleGetWhiteboard(opts)},
+		{"PUT", "/api/v1/whiteboards/{path...}", handleUpdateWhiteboard(opts)},
+		{"DELETE", "/api/v1/whiteboards/{path...}", handleDeleteWhiteboard(opts)},
+		{"GET", "/api/v1/todos", handleListTodos(opts)},
+		{"POST", "/api/v1/todos", handleAddTodo(opts)},
+		{"PATCH", "/api/v1/todos", handlePatchTodo(opts)},
+		{"POST", "/api/v1/todos/move", handleMoveTodo(opts)},
+		{"GET", "/api/v1/projects", handleProjects(opts)},
+		{"GET", "/api/v1/todos/projects", handleTodoProjects(opts)},
+		{"GET", "/api/v1/todos/contexts", handleTodoContexts(opts)},
 		{"GET", "/api/v1/search", handleSearch(opts)},
+		{"GET", "/api/v1/trash", handleListTrash(opts)},
+		{"POST", "/api/v1/trash/{name}/restore", handleRestoreTrash(opts)},
+		{"DELETE", "/api/v1/trash/{name}", handlePurgeTrash(opts)},
 		{"GET", "/api/v1/events", handleEvents(opts)},
 		{"GET", "/api/v1/openapi.json", handleOpenAPI()},
 	}
@@ -165,8 +201,8 @@ func NewRouter(opts Options) http.Handler {
 	spa := webui.Handler()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Unknown API paths stay machine-readable; every other unknown path
-		// belongs to a client-side SvelteKit route.
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		// belongs to a client-side SvelteKit route, unless the web UI is off.
+		if opts.DisableWeb || strings.HasPrefix(r.URL.Path, "/api/") {
 			writeProblem(w, r, http.StatusNotFound, "not_found", "No route matches this path.")
 			return
 		}
@@ -198,11 +234,24 @@ func writeProblem(w http.ResponseWriter, r *http.Request, status int, kind, deta
 	}
 }
 
+const contentSecurityPolicy = "default-src 'self'; " +
+	"script-src 'self' 'unsafe-inline'; " +
+	"style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data: blob:; " +
+	"font-src 'self' data:; " +
+	"connect-src 'self'; " +
+	"worker-src 'self' blob:; " +
+	"frame-src 'self' blob:; " +
+	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		next.ServeHTTP(w, r)
 	})
 }

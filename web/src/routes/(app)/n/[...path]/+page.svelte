@@ -4,7 +4,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { onMount, tick, untrack } from 'svelte';
 
-	import { api, ApiError, fileHref, formatDate, noteHref, type Note } from '#lib/api';
+	import { api, ApiError, fileHref, formatDate, noteHref, whiteboardHref, type Note } from '#lib/api';
 	import ConflictDiff from '#lib/components/ConflictDiff.svelte';
 	import CreateNoteDialog from '#lib/components/CreateNoteDialog.svelte';
 	import MarkdownEditor from '#lib/components/MarkdownEditor.svelte';
@@ -17,15 +17,16 @@
 		frontmatterTags,
 		frontmatterTitle,
 		joinFrontmatter,
+		parseFrontmatter,
 		replaceCustomProperties,
 		setTags,
 		setTitle,
 		splitFrontmatter
 	} from '#lib/frontmatter';
 	import { live } from '#lib/live.svelte.js';
-	import { ghostNotePath, isImageTarget, notePathForTitle, titleFromPath } from '#lib/paths';
+	import { ghostNotePath, isBoardTarget, isImageTarget, notePathForTitle, titleFromPath } from '#lib/paths';
 	import { toast } from '#lib/toast';
-	import { notePaths, useVaultTree } from '#lib/vault-tree';
+	import { linkTargets, resolveBoardPath, useVaultTree } from '#lib/vault-tree';
 	import * as Alert from '$lib/components/ui/alert/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -49,6 +50,8 @@
 	let title = $state(initialTitle);
 	let saving = $state(false);
 	let error = $state('');
+	let uploading = $state(false);
+	let uploadError = $state('');
 	let conflict = $state<{ server: Note; local: string } | null>(null);
 	let remote = $state<Note | null>(null);
 	let deleted = $state(false);
@@ -69,12 +72,19 @@
 	const tags = $derived(frontmatterTags(frontmatter));
 	const properties = $derived(customProperties(frontmatter));
 	const displayTitle = $derived(title.trim() || note.title || titleFromPath(note.path));
+	const getVaultTree = useVaultTree();
 	const issues = $derived(
-		note.links.filter((link) => link.resolution === 'unresolved' || link.resolution === 'ambiguous')
+		note.links.filter((link) => {
+			if (isBoardTarget(link.target) && resolveBoardPath(getVaultTree(), link.target)) return false;
+			return link.resolution === 'unresolved' || link.resolution === 'ambiguous';
+		})
 	);
+	const projectKey = $derived.by(() => {
+		const value = parseFrontmatter(frontmatter).project;
+		return typeof value === 'string' ? value.trim().replace(/^\+/, '') : '';
+	});
 	const ghostPath = $derived(ghostTarget ? ghostNotePath(ghostTarget, note.path) : '');
 	const ghostTitle = $derived(ghostTarget ? titleFromPath(ghostTarget) : '');
-	const getVaultTree = useVaultTree();
 
 	$effect(() => {
 		const next = data.note;
@@ -84,6 +94,7 @@
 		remote = null;
 		deleted = false;
 		error = '';
+		uploadError = '';
 		propertiesOpen = false;
 		tagInputOpen = false;
 	});
@@ -220,6 +231,21 @@
 	async function saveNow() {
 		const ok = await save();
 		if (ok && !dirty) toast('Saved.');
+	}
+
+	async function uploadAttachment(file: File): Promise<string | null> {
+		uploadError = '';
+		uploading = true;
+		try {
+			const result = await api.uploadAttachment(fetch, file);
+			toast(`Uploaded ${result.path}.`);
+			return result.markdown;
+		} catch (e) {
+			uploadError = e instanceof ApiError ? e.message : 'Upload failed.';
+			return null;
+		} finally {
+			uploading = false;
+		}
 	}
 
 	async function overwrite() {
@@ -402,6 +428,15 @@
 	}
 
 	function onWikilinkClick(link: WikilinkClick) {
+		if (isBoardTarget(link.target)) {
+			const boardPath = resolveBoardPath(getVaultTree(), link.target);
+			if (boardPath) {
+				void goto(whiteboardHref(boardPath));
+				return;
+			}
+			toast('That whiteboard could not be found.', 'error');
+			return;
+		}
 		if (link.kind === 'embed' && isImageTarget(link.target)) {
 			window.open(fileHref(link.target), '_blank', 'noopener,noreferrer');
 			return;
@@ -442,8 +477,8 @@
 
 <article class="flex min-h-[calc(100dvh_-_3rem)] flex-col sm:min-h-[calc(100dvh_-_5rem)]">
 	<div class="mb-5 flex flex-wrap items-center justify-between gap-2 text-xs">
-		<Badge variant={saving || !dirty ? 'secondary' : 'outline'} class="font-normal">
-			{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'}
+		<Badge variant={saving || uploading || !dirty ? 'secondary' : 'outline'} class="font-normal">
+			{uploading ? 'Uploading…' : saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'}
 		</Badge>
 		<div class="flex items-center gap-2">
 			<NoteProperties
@@ -463,9 +498,9 @@
 	</div>
 
 	{#if deleted}
-		<Alert.Root class="mb-6 border-amber-400/40 bg-amber-950/20">
-			<Alert.Title class="text-amber-100">This note is no longer in the vault.</Alert.Title>
-			<Alert.Description class="text-amber-200/80">
+		<Alert.Root class="mb-6 border-amber-500/40 bg-amber-50 dark:border-amber-400/40 dark:bg-amber-950/20">
+			<Alert.Title class="text-amber-800 dark:text-amber-100">This note is no longer in the vault.</Alert.Title>
+			<Alert.Description class="text-amber-700/90 dark:text-amber-200/80">
 				It was moved to the trash or deleted elsewhere. The last loaded text remains below for
 				reference.
 			</Alert.Description>
@@ -474,15 +509,31 @@
 	{/if}
 
 	{#if remote && dirty}
-		<Alert.Root class="mb-6 border-amber-400/40 bg-amber-950/20" role="status">
-			<Alert.Title class="text-amber-100">This note changed on the server.</Alert.Title>
-			<Alert.Description class="text-amber-200/80">
+		<Alert.Root class="mb-6 border-amber-500/40 bg-amber-50 dark:border-amber-400/40 dark:bg-amber-950/20" role="status">
+			<Alert.Title class="text-amber-800 dark:text-amber-100">This note changed on the server.</Alert.Title>
+			<Alert.Description class="text-amber-700/90 dark:text-amber-200/80">
 				Your edits are still here. Review the difference or reload the server version.
 			</Alert.Description>
 			<div class="mt-3 flex flex-wrap gap-2">
 				<Button variant="outline" size="sm" onclick={reviewRemote}>Review difference</Button>
 				<Button variant="outline" size="sm" onclick={reloadRemote}>Reload server version</Button>
 			</div>
+		</Alert.Root>
+	{/if}
+
+	{#if uploadError}
+		<Alert.Root variant="destructive" class="mb-6">
+			<Alert.Title>Upload problem</Alert.Title>
+			<Alert.Description>{uploadError}</Alert.Description>
+			<Button
+				variant="ghost"
+				size="icon-xs"
+				class="absolute top-2 right-2"
+				aria-label="Dismiss upload error"
+				onclick={() => (uploadError = '')}
+			>
+				<XIcon />
+			</Button>
 		</Alert.Root>
 	{/if}
 
@@ -514,7 +565,7 @@
 
 	<Textarea
 		bind:ref={titleEl}
-		class="mb-2 min-h-0 resize-none overflow-hidden rounded-none border-0 bg-transparent p-0 text-3xl font-semibold tracking-tight text-neutral-100 shadow-none placeholder:text-neutral-600 focus-visible:ring-0 sm:text-4xl md:text-4xl md:leading-tight"
+		class="mb-2 min-h-0 resize-none overflow-hidden rounded-none border-0 bg-transparent p-0 text-3xl font-semibold tracking-tight text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 sm:text-4xl md:text-4xl md:leading-tight"
 		value={title}
 		oninput={onTitleInput}
 		onfocus={onTitleFocus}
@@ -531,6 +582,14 @@
 		<span>Updated {formatDate(note.updated_at)}</span>
 		<span>{note.links.length} link{note.links.length === 1 ? '' : 's'}</span>
 		<span>{note.backlinks.length} backlink{note.backlinks.length === 1 ? '' : 's'}</span>
+		{#if projectKey}
+			<a
+				class="hover:text-foreground underline underline-offset-2"
+				href={`/todos?project=${encodeURIComponent(projectKey)}`}
+			>
+				Project tasks +{projectKey}
+			</a>
+		{/if}
 		{#each tags as tag (tag)}
 			<Badge variant="secondary" class="gap-1 pr-1 font-normal">
 				#{tag}
@@ -579,13 +638,15 @@
 		onsave={() => void saveNow()}
 		onwikilink={onWikilinkClick}
 		onlink={onLinkClick}
-		getLinkTargets={() => notePaths(getVaultTree())}
+		onupload={uploadAttachment}
+		getLinkTargets={() => linkTargets(getVaultTree())}
+		resolveBoard={(target) => resolveBoardPath(getVaultTree(), target)}
 		readonly={deleted || !!conflict}
 	/>
 
 	<p class="mt-3 text-[11px] text-muted-foreground">
 		Autosaves after a pause. ⌘S / Ctrl-S saves now. Type on a line to reveal its markdown. ⌘-click / Ctrl-click
-		links to open them.
+		links to open them. Paste or drop a file to upload it and insert an embed.
 	</p>
 
 	{#if issues.length}
@@ -595,16 +656,18 @@
 				{#each issues as link (`${link.kind}:${link.target}:${link.line}`)}
 					<li class="border-border-subtle rounded border px-3 py-2">
 						<div class="flex flex-wrap items-center justify-between gap-2">
-							<span class="font-mono text-xs text-neutral-400">
+							<span class="font-mono text-xs text-muted-foreground">
 								{link.kind === 'embed' ? '!' : ''}{link.target}{#if link.fragment}#{link.fragment}{/if}
 								<span class="ml-1 text-[10px] uppercase text-muted-foreground">{link.resolution}</span>
 							</span>
-							{#if link.resolution === 'unresolved' && !(link.kind === 'embed' && isImageTarget(link.target))}
+							{#if link.resolution === 'unresolved' && isBoardTarget(link.target)}
+								<span class="text-[11px] text-muted-foreground">Check that the .excalidraw file exists at that path.</span>
+							{:else if link.resolution === 'unresolved' && !(link.kind === 'embed' && isImageTarget(link.target))}
 								<Button variant="outline" size="xs" onclick={() => openGhost(link.target)}>
 									Create note
 								</Button>
 							{:else if link.resolution === 'unresolved'}
-								<span class="text-[11px] text-muted-foreground">Attachment embeds arrive with the attachments slice.</span>
+								<span class="text-[11px] text-muted-foreground">Upload the file under attachments/ or fix the embed path.</span>
 							{/if}
 						</div>
 						{#if link.resolution === 'ambiguous' && link.candidates?.length}
@@ -633,7 +696,7 @@
 			<ul class="mt-3 space-y-1">
 				{#each note.backlinks as link (link.id + ':' + link.line)}
 					<li>
-						<a class="text-sm text-neutral-300 underline decoration-neutral-700 underline-offset-4 hover:text-neutral-100" href={noteHref(link.path)}>
+						<a class="text-foreground decoration-border text-sm underline underline-offset-4 hover:text-muted-foreground" href={noteHref(link.path)}>
 							{link.title || link.path}
 						</a>
 						{#if link.alias}

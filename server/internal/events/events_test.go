@@ -65,6 +65,35 @@ func TestReplayAfterWrap(t *testing.T) {
 	}
 }
 
+func TestCloseEndsSubscriptions(t *testing.T) {
+	hub := New(Options{Buffer: 4})
+	_, _, ch, cancel := hub.Subscribe("")
+	defer cancel()
+
+	hub.Close()
+	hub.Close()
+
+	select {
+	case _, ok := <-ch:
+		if ok {
+			t.Fatal("closed hub delivered an event")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("subscription did not close")
+	}
+
+	_, _, after, cancelAfter := hub.Subscribe("")
+	defer cancelAfter()
+	select {
+	case _, ok := <-after:
+		if ok {
+			t.Fatal("Subscribe after Close returned an open channel")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Subscribe after Close did not return a closed channel")
+	}
+}
+
 func TestSlowSubscriberGetsResync(t *testing.T) {
 	hub := New(Options{Buffer: 10})
 	_, _, ch, cancel := hub.Subscribe("")

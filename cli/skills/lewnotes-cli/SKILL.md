@@ -1,6 +1,6 @@
 ---
 name: lewnotes-cli
-description: "Operate a lewnotes vault through the lewnotes CLI: search, read, create, append, move, and delete notes safely with JSON output and conflict checks."
+description: "Operate a lewnotes vault through the lewnotes CLI: search, read, write, move, and delete notes, link projects and task notes to todo.txt lines, upload/list/delete attachments, list/create/read/inspect/replace/move/delete Excalidraw whiteboards, and edit todos safely with JSON output and conflict checks."
 ---
 
 # lewnotes CLI
@@ -19,10 +19,14 @@ export LEWNOTES_TOKEN="lnt...."
 
 If the host is already configured, `lewnotes whoami --json` should succeed.
 Never print the token, put it in a note, or commit it. If authentication fails,
-create a new token at `/settings/tokens` on the server; do not try passwords.
-For a human on an interactive machine, `lewnotes login <server>` is the supported
-way to obtain one: it opens the web app for approval and stores the credential.
-Agents should keep using `LEWNOTES_TOKEN`, since they cannot approve a device.
+create a new token with `lewnotes token create <name> --json` (or at
+`/settings/tokens` on the web UI); do not try passwords. For a human on an
+interactive machine, `lewnotes login <server>` is the supported way to obtain a
+token: it opens the web app for approval and stores the credential. Agents
+should keep using `LEWNOTES_TOKEN`, since they cannot approve a device. For a
+fresh instance with no web UI, `lewnotes setup <server> --password-stdin` creates
+the owner and stores the first device token; list tokens with
+`lewnotes token list` and revoke one with `lewnotes token revoke <id>`.
 The token embeds the server origin, so `LEWNOTES_TOKEN` alone is enough when no
 config file exists.
 
@@ -62,14 +66,90 @@ Always quote titles containing spaces.
   destination. `--folder` takes a folder inside the inbox (`--folder projects`
   creates `inbox/projects/<title>.md`), and `--path` must start with `inbox/`.
 
+## Attachments
+
+`lewnotes attach <file> [--folder DIR]` uploads a file under `attachments/`
+and returns `{path, markdown, sha256, size, mime}`. Insert the returned markdown
+embed into a note yourself; attachments are never parsed as notes. Use
+`lewnotes attach list [--orphaned]` to audit files no note references. Soft-delete
+one with `lewnotes attach rm <path> --yes --json`; it accepts an exact vault
+path, a unique path suffix, or a unique filename, and returns
+`{deleted, path, trash_path}`. `--yes` is required when stdin is not a terminal,
+and a stale ETag exits `5` without deleting the file.
+
+## Whiteboards
+
+`.excalidraw` whiteboards are path-addressed, not ULID-addressed; the same
+basename in two folders is ambiguous (exit `3`). List boards with
+`lewnotes board list`, create an empty scene with
+`lewnotes board new whiteboards/Kitchen`, and read one with
+`lewnotes board show Kitchen --json` (exact path, unique suffix, or unique
+basename). `board show` returns `{path, etag, scene}` where `scene` is the raw
+Excalidraw JSON object. `lewnotes board info Kitchen --json` returns
+`{path, etag, size, element_count, has_files, updated_at}` without downloading
+the scene, which is handy for getting an ETag before `board replace` or
+`board rm`. Rename or move a board with
+`lewnotes board mv Kitchen whiteboards/Hall --json`; inbound embeds are rewritten
+by default (`--no-rewrite` skips that). `.excalidraw` is appended to the
+destination when omitted, and `board mv` returns
+`{moved, whiteboard, links_rewritten, warnings}`. Replace a whole scene with
+`lewnotes board replace Kitchen --file scene.excalidraw --etag <etag> --json`
+(or `--stdin` instead of `--file`); the ETag from `board show` or `board info`
+is mandatory and a stale one exits `5` without changing the file. Soft-delete with
+`lewnotes board rm Kitchen --yes --json` (moved to `.lewnotes/trash`, returns
+`{deleted, trash_path}`); `--yes` is required when stdin is not a terminal.
+
+## Todos
+
+Todo files match `todos.globs` (default `todo.md` and `todos/**/*.md`). Lines
+are bare `todo.txt`, addressed as `<file>:<line>`; the file's ETag plus the
+line hash detect concurrent edits. A stale line hash or ETag exits `5` with
+current candidates in the error message.
+
+```bash
+lewnotes todo list --status open --json
+lewnotes todo add 'Call plumber +home @errands due:2026-01-12' --json
+lewnotes todo done todo.md:4 --line-hash <hash> --json
+lewnotes todo undone todo.md:4 --json
+lewnotes todo edit todo.md:4 --set due=2026-02-01 --add-context home --json
+lewnotes todo projects --json
+lewnotes todo contexts --json
+```
+
+Always pass `--line-hash` from a fresh `todo list --json` when editing from an
+agent loop, and re-read after a conflict instead of retrying the stale write.
+
+A note becomes a project by adding `project: <key>` to its frontmatter; todo
+lines carrying `+<key>` resolve to that project note in `links.projects`. Use
+`--note <note-id-or-path>` on `todo add`/`todo edit` (or `--clear-note`) to link
+a task's long-form description note as `note:<ref>` metadata; todo JSON carries
+resolved `links.note`. `lewnotes project list --json` shows project notes with
+open/done counts. Unresolved links stay readable as `resolution: "unresolved"`.
+
+`lewnotes search` accepts `todo:open|done|overdue`, `project:`, and `context:`
+filters (with `-` negation). Those queries return todo hits carrying `line`,
+`line_hash`, `raw`, and parsed `fields` instead of notes.
+
 ## Examples
 
 ```bash
 lewnotes search "tag:project is:unresolved" --json
+lewnotes search "todo:open project:home" --json
 lewnotes note show "Kitchen plan" --json
 printf 'Follow up Friday\n' | lewnotes note append "Kitchen plan" --stdin --json
 lewnotes note new "Trip ideas" --folder projects --body "# Trip ideas" --json
 lewnotes note mv "Trip ideas" projects/2027-trip.md --json
+lewnotes attach ./sketch.png --folder notes/kitchen --json
+lewnotes attach list --orphaned --json
+lewnotes attach rm attachments/notes/kitchen/sketch.png --yes --json
+lewnotes board list --json
+lewnotes board new whiteboards/Kitchen --json
+lewnotes board show Kitchen --json
+lewnotes board info Kitchen --json
+lewnotes board mv Kitchen whiteboards/Hall --json
+lewnotes board replace Kitchen --file scene.excalidraw --etag '"abc..."' --json
+lewnotes board rm Kitchen --yes --json
+lewnotes todo list --project home --json
 ```
 
 If a write fails, surface the error and the exit code instead of retrying the

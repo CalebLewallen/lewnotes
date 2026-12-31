@@ -1,12 +1,24 @@
 # syntax=docker/dockerfile:1
 
+# Build the SvelteKit SPA from source so the image never ships a stale embed.
+FROM node:22-alpine AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json web/.npmrc ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
 # Build stage: static binary, no CGO (SQLite driver is pure Go).
-FROM golang:1.25-alpine AS build
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 ARG VERSION=dev
-COPY server/go.mod ./server/
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+COPY server/go.mod server/go.sum ./server/
+RUN cd server && go mod download
 COPY server/ ./server/
-RUN cd server && CGO_ENABLED=0 GOOS=linux go build \
+COPY --from=web /src/web/build/. ./server/internal/webui/dist/
+RUN cd server && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
       -trimpath \
       -ldflags="-s -w -X github.com/caleblewallen/lewnotes/server/internal/version.Version=${VERSION}" \
       -o /out/lewnotes-core ./cmd/lewnotes-core
@@ -19,7 +31,8 @@ COPY --from=build --chown=nonroot:nonroot /out/data /data
 
 ENV LEWNOTES_LISTEN=:8080 \
     LEWNOTES_VAULT=/data/vault \
-    LEWNOTES_DATA_DIR=/data
+    LEWNOTES_DATA_DIR=/data \
+    LEWNOTES_WEB=true
 
 EXPOSE 8080
 VOLUME ["/data"]

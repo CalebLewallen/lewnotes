@@ -2,7 +2,7 @@
 
 **Status:** active · **Started:** 2026-11-24 · **Spec:** [`../../lewnotes-spec.md`](../../lewnotes-spec.md)
 
-Goal of this plan: reach a testable vertical slice fast — **auth and notes in `lewnotes-core`, then the web UI on top of them** — before widening scope to todos, whiteboards, TUI, and release hardening.
+Goal of this plan: reach a testable vertical slice fast — **auth and notes in `lewnotes-core`, then the web UI on top of them** — before widening scope to todos, whiteboards, and release hardening. (The TUI was deferred on 2026-12-28 and is out of scope for v1.)
 
 ## How to use this plan
 
@@ -25,13 +25,13 @@ Goal of this plan: reach a testable vertical slice fast — **auth and notes in 
 | S4c | Web UI: immersive live editor + file-manager sidebar | S4b | 🟡 code complete · manual UI pass pending |
 | S4d | Web UI: mandatory shadcn-svelte refactor | S4c | 🟡 code complete · manual UI pass pending |
 | S4e | Web UI: command palette actions | S4d | 🟡 code complete · manual UI pass pending |
-| S5 | CLI + agent surface | S3 (S2 for login) | 🟡 code complete · manual CLI pass pending |
+| S5 | CLI + agent surface | S3 (S2 for login) | 🟡 code complete · non-auth live CLI smoke passes |
 | S5b | Frictionless CLI login handoff | S5 | 🟡 code complete · live CLI check passed · manual browser pass pending · [spec](2026-11-25-cli-login-handoff.md) |
-| S6 | Attachments end to end | S3, S4 | ⬜ |
-| S7 | Todos | S3 | ⬜ |
-| S8 | Whiteboards | S3, S4 | ⬜ |
-| S9 | TUI | S3, S5 | ⬜ |
-| S10 | Docker, CI, release | S4+ | ⬜ |
+| S6 | Attachments end to end | S3, S4 | 🟡 code complete · server/CLI/web tests pass · manual browser pass pending · [plan](2026-12-26-s6-s7-completion.md) |
+| S7 | Todos | S3 | 🟡 code complete · server/CLI/web tests pass · manual browser pass pending · [plan](2026-12-26-s6-s7-completion.md) |
+| S8 | Whiteboards | S3, S4 | 🟡 code complete · server/CLI/web tests pass · manual browser pass pending · [plan](2026-12-28-s8-whiteboards.md) |
+| S9 | TUI | S3, S5 | ⏸ deferred · out of scope for v1 |
+| S10 | Docker, CI, release | S4+ | 🟡 code complete · first tagged release pending · [plan](2026-12-31-s10-install-release.md) |
 
 Rationale for the order: auth has to exist before any UI can be tested realistically; notes are the narrowest full vertical (disk → index → HTTP → UI); S4 is the first point where the product is genuinely usable; everything after that is additive and can be reordered freely.
 
@@ -239,6 +239,10 @@ the three new pages remains.
 
 **Goal:** paste/drop an image in the browser or upload from the CLI and get a working embed.
 
+**Delivered 2026-12-23 (API + CLI):** `internal/attachments` multipart uploads with size/MIME/name validation, collision suffixes and hashed naming, `POST/GET /api/v1/attachments` with orphan detection via the links index, and `lewnotes attach` / `attach list [--orphaned]` with catalog and tests. Plan/walkthrough: [cli attach/todos](2026-12-23-cli-attach-todos.md).
+
+**Delivered 2026-12-26 (completion):** migration `0005_attachments_todos.sql` adds the `attachments` metadata table; uploads upsert metadata and list from the index, and scanner post-scan hooks (`attachments.Service.SyncIndex`) rebuild missing rows and orphan state after a database loss. The web editor uploads pasted/dropped files, inserts the returned markdown at the caret, shows a drag overlay and `Uploading…` state, and reports failures in a dismissible `Alert`. Plan/walkthrough: [S6/S7 completion](2026-12-26-s6-s7-completion.md). Manual browser pass is still owned by the owner.
+
 **Tasks:** multipart upload endpoint with limits + MIME allowlist + collision handling; `GET /files/{path}` serving with ETag/caching; attachment index + orphan query; CLI `attach`; web editor paste/drop handler inserting the returned markdown; size/type error UI.
 
 **Done when:** upload via curl and via browser both produce a note embed that renders; oversized file → `413` with a useful message; deleting a note leaves its attachment (and the orphan report lists it).
@@ -249,7 +253,15 @@ the three new pages remains.
 
 **Goal:** `todo.txt` in designated files, readable and mutable from API, web, and CLI — without corrupting lines.
 
+**Delivered 2026-12-23 (API + CLI):** `internal/todos` byte-faithful parser/serializer with round-trip and mutation goldens, file-backed `GET/POST/PATCH /api/v1/todos`, `POST /todos/move`, `GET /todos/{projects,contexts}`, `If-Match` + line-hash `409` conflicts, OpenAPI entries, and `lewnotes todo list|add|done|undone|edit|projects|contexts` with catalog, skill, and tests. Plan/walkthrough: [cli attach/todos](2026-12-23-cli-attach-todos.md).
+
+**Delivered 2026-12-26 (completion):** `todos`, `todo_tokens`, and `todos_fts` tables plus note-write/move/delete hooks keep todo rows current; scanner post-scan hooks (`todos.Service.SyncIndex`) rebuild from files after database loss. `GET /api/v1/search` understands `todo:open|done|overdue`, `project:`, and `context:` (with negation) and returns typed todo hits (`line`, `line_hash`, `raw`, `fields`); OpenAPI and CLI client/skill/catalog cover the new shape. Web `/todos` adds filters, quick add, inline complete/reopen with `line_hash` + ETag conflicts, source-line links, SSE refresh, sidebar/palette navigation, and Vitest coverage. Plan/walkthrough: [S6/S7 completion](2026-12-26-s6-s7-completion.md). Manual browser pass is still owned by the owner.
+
 **Tasks:** `internal/todos` parser/serializer with token spans and golden corpus; todo tables + migration; `GET/POST/PATCH /todos`, projects/contexts; `todo:` search filters; CLI `todo *`; web `/todos` views (project/context/priority/due, inline complete); line-hash conflict handling.
+
+**UI rework 2026-12-26:** `/todos` gained a one-line/multi-field add toggle, task-input refocus after Enter, checkboxes replaced by a far-right Mark Done/Reopen button, and a row-click detail dialog (label/priority/due/projects/contexts). Plan/walkthrough: [todos UI rework](2026-12-26-todos-ui-rework.md), [walkthrough](../walkthroughs/2026-12-26-todos-ui-rework.md).
+
+**Relationships 2026-12-28:** notes are the universal long-form entity; a note becomes a project via frontmatter `project: <key>`, and todo `+key` tokens resolve to it. Todos link their task note with `note:<id-or-path>` metadata (`PATCH set.note`); `GET /projects` lists project notes with counts. API returns resolved `links.projects[]`/`links.note`. CLI adds `--note`, `todo edit --note/--clear-note`, and `project list`. Web shows linked project/note chips, edits the note ref, filters via `?project=`, and links project notes to their tasks. Plan/walkthrough: [note-todo projects](2026-12-28-note-todo-projects.md), [walkthrough](../walkthroughs/2026-12-28-note-todo-projects.md).
 
 **Done when:** todo.txt community-spec examples round-trip byte-identically; toggling done changes only prefix/priority; stale line hash → `409` with candidates; web and CLI both mutate the same line and the other sees it via SSE.
 
@@ -259,19 +271,17 @@ the three new pages remains.
 
 **Goal:** `.excalidraw` files stored, rendered inline, and editable.
 
-**Tasks:** `internal/boards` validation + storage; `GET/POST/PUT /whiteboards/{id}` with ETag; index element counts; web inline read-only render (lazy-loaded `@excalidraw/excalidraw`) + `/w/<path>` editor with debounced save; `![[file.excalidraw]]` embed in preview; CLI `board list|new|show`.
+**Delivered 2026-12-28:** `internal/boards` with path/scene validation, canonical create, list, atomic updates, ETag/`If-Match`, `whiteboard.updated` events, and scanner index sync; migration `0006_whiteboards.sql` and `GET/POST /api/v1/whiteboards`, `GET/PUT/DELETE /api/v1/whiteboards/{path...}` with OpenAPI entries (`DELETE` soft-deletes with `If-Match`); CLI `client` board methods plus `board list|new|show|replace|mv|rm`, catalogue, completion, skill, and goldens; web lazy-loaded Excalidraw (self-hosted fonts) with read-only inline embeds in the live editor, `/w/<path>` editor with 1.5 s debounced `If-Match` saves and conflict reload/overwrite, sidebar board links, and SSE refresh. Plan: [S8 whiteboards](2026-12-28-s8-whiteboards.md).
 
-**Done when:** a fixture scene loads, edits persist, reopening shows changes, and a note embedding the drawing renders a preview.
+**Tasks:** `internal/boards` validation + storage; path-addressed `GET/POST /whiteboards` and `GET/PUT /whiteboards/{path...}` with ETag; index element counts and file metadata; web inline read-only render (lazy-loaded `@excalidraw/excalidraw`) + `/w/<path>` editor with debounced save; `![[file.excalidraw]]` embed in preview; CLI `board list|new|show|replace|mv|rm`.
+
+**Done when:** a fixture scene loads, edits persist, reopening shows changes, and a note embedding the drawing renders a preview. Server/CLI/web automated checks pass; manual browser acceptance remains with the owner.
 
 ---
 
-## S9 — TUI
+## S9 — TUI (deferred, out of scope for v1)
 
-**Goal:** full reader/editor in the terminal over the same client.
-
-**Tasks:** Bubble Tea app (`lewnotes tui`), sidebar tree + fuzzy finder, editor pane with `If-Match` saves, glamour preview toggle, backlinks panel, todo pane, search, conflict modal, keymap config (`default`/`vim`), theme.
-
-**Done when:** create/edit/search/rename/conflict all work over SSH; no API-only capability needed for the flows; config file documented.
+The TUI was moved out of scope on 2026-12-28 after S7. It may return later, but it is not part of the current v1 build plan and should not be started under this plan. If reopened, the original sketch (Bubble Tea app, sidebar tree + fuzzy finder, editor pane with `If-Match` saves, preview toggle, backlinks, todo pane, search, conflict modal, keymaps, theme) is preserved in git history.
 
 ---
 
@@ -280,6 +290,8 @@ the three new pages remains.
 **Goal:** one-command deploy and a reproducible release.
 
 **Tasks:** extend Dockerfile to build and embed the web SPA (multi-stage node → Go → distroless); compose with vault volume + healthcheck; GitHub Actions (Go test/vet/lint, web check/build, OpenAPI drift check, image build); version injection via ldflags/tags; backup/restore docs; security headers/CSP on the SPA; rate-limit and proxy docs.
+
+**Delivered 2026-12-31:** multi-stage `node:22 → golang:1.26 → distroless` Dockerfile builds the SPA from source and embeds it; `docker/docker-compose.yml` pulls the published GHCR image with a named `lewnotes-data` volume (`docker-compose.dev.yml` builds locally). Added `server.web` / `LEWNOTES_WEB` / `-no-web` API-only mode, CSP and frame-denial headers, headless `POST /auth/setup` device-token issuance, CLI `setup` + `token list|create|revoke`, security/OpenAPI tests, and `scripts/install.sh` with checksum verification and interactive agent skill selection (`.agents`, `.claude`, `.gemini/config`, `.aider-desk`). Added `.github/workflows/ci.yml` and tag-driven `release.yml` for static CLI archives/checksums and multi-arch GHCR images. Plan/walkthrough: [S10 install/release](2026-12-31-s10-install-release.md). Local Docker image build could not run on the dev host (Docker socket permission denied); workflows and release tag are not yet exercised.
 
 **Done when:** `docker compose up` on a clean machine → setup → notes → CLI login works over the mapped port; CI is green on a fresh clone; `latest` + `vX.Y.Z` images publish multi-arch.
 
@@ -309,4 +321,4 @@ the three new pages remains.
 
 ## Next action
 
-Do the manual S5 pass: create a token at `/settings/tokens`, run `lewnotes login`, then exercise `whoami`, `note list/show/append/mv`, `search`, `index status`, and `skills install`. Confirm the conflict exit code with the automated agent test. Then start **S6** (attachments end to end), which reuses the token page and CLI foundation.
+S10 Docker, CI, and release is code-complete: server/CLI/web tests, the installer smoke, and compose config validation pass. Remaining: build/run the image on a Docker-capable host, push the first `v*` tag to exercise `.github/workflows/release.yml`, and complete the owner's manual browser acceptance for S4–S8. S9 (TUI) remains deferred and out of scope for v1.

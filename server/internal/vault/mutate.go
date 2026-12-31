@@ -8,7 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // Rename moves a file within the vault. It refuses to overwrite an existing
@@ -50,47 +49,6 @@ func (v *Vault) Rename(oldRel, newRel string) error {
 	syncDir(filepath.Dir(oldFull))
 	syncDir(filepath.Dir(newFull))
 	return nil
-}
-
-// MoveToTrash moves a file into .lewnotes/trash with a timestamped name and
-// returns the vault-relative location of the trashed file. The trash is
-// server-owned, so callers must not try to Resolve the returned path.
-func (v *Vault) MoveToTrash(rel string) (string, error) {
-	oldFull, err := v.Resolve(rel)
-	if err != nil {
-		return "", err
-	}
-	unlock := v.lock(oldFull)
-	defer unlock()
-
-	trashDir := filepath.Join(v.root, ".lewnotes", "trash")
-	if err := os.MkdirAll(trashDir, 0o750); err != nil {
-		return "", fmt.Errorf("create trash: %w", err)
-	}
-
-	stamp := time.Now().UTC().Format("20060102-150405")
-	base := stamp + "-" + filepath.Base(oldFull)
-	dest := filepath.Join(trashDir, base)
-	for i := 1; ; i++ {
-		if _, err := os.Lstat(dest); errors.Is(err, fs.ErrNotExist) {
-			break
-		} else if err != nil {
-			return "", fmt.Errorf("stat trash candidate: %w", err)
-		}
-		dest = filepath.Join(trashDir, fmt.Sprintf("%s-%d", base, i))
-	}
-
-	if err := os.Rename(oldFull, dest); err != nil {
-		return "", fmt.Errorf("trash %s: %w", rel, err)
-	}
-	syncDir(filepath.Dir(oldFull))
-	syncDir(trashDir)
-
-	relDest, err := filepath.Rel(v.root, dest)
-	if err != nil {
-		return "", fmt.Errorf("describe trash location: %w", err)
-	}
-	return filepath.ToSlash(relDest), nil
 }
 
 // IsNotePath reports whether rel names a markdown file.

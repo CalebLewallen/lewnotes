@@ -3,22 +3,39 @@
 	import { page } from '$app/state';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import FolderIcon from '@lucide/svelte/icons/folder';
+	import FolderOpenIcon from '@lucide/svelte/icons/folder-open';
+	import ListTodoIcon from '@lucide/svelte/icons/list-todo';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import MoreHorizontalIcon from '@lucide/svelte/icons/more-horizontal';
+	import PresentationIcon from '@lucide/svelte/icons/presentation';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
+	import TrashIcon from '@lucide/svelte/icons/trash';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { onMount, tick, untrack } from 'svelte';
 
-	import { api, ApiError, fileHref, noteHref, type TreeNode } from '#lib/api';
+	import { api, ApiError, fileHref, noteHref, whiteboardHref, type TreeNode } from '#lib/api';
 	import SearchPalette from '#lib/components/SearchPalette.svelte';
 	import SettingsDialog from '#lib/components/settings/SettingsDialog.svelte';
 	import SidebarAutoClose from '#lib/components/SidebarAutoClose.svelte';
 	import { frontmatterForTitle } from '#lib/frontmatter';
 	import { connectLive, disconnectLive, live } from '#lib/live.svelte.js';
-	import { folderPathForName, isAttachmentsPath, notePathForName, notePathInDir, parentDir } from '#lib/paths';
+	import {
+		archivePathFor,
+		folderPathForName,
+		isArchivedPath,
+		isAttachmentsPath,
+		notePathForName,
+		notePathInDir,
+		parentDir,
+		whiteboardPathForName,
+		whiteboardPathInDir
+	} from '#lib/paths';
 	import { toast } from '#lib/toast';
 	import { provideVaultTree } from '#lib/vault-tree';
-	import { Button } from '$lib/components/ui/button/index.js';
+	import { Button, buttonVariants } from '$lib/components/ui/button/index.js';
+	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Kbd } from '$lib/components/ui/kbd/index.js';
@@ -37,13 +54,17 @@
 	let treeSequence = 0;
 	let treeNonceSeen = 0;
 
-	let creating = $state<{ parent: string; type: 'note' | 'folder'; depth: number } | null>(null);
+	let creating = $state<{
+		parent: string;
+		type: 'note' | 'folder' | 'whiteboard';
+		depth: number;
+	} | null>(null);
 	let createName = $state('');
 	let createError = $state('');
 	let createBusy = $state(false);
 	let renaming = $state<{
 		path: string;
-		type: 'note' | 'dir';
+		type: 'note' | 'dir' | 'board';
 		id?: string;
 		name: string;
 		depth: number;
@@ -51,7 +72,12 @@
 	let renameName = $state('');
 	let renameError = $state('');
 	let renameBusy = $state(false);
-	let collapsed = $state<Set<string>>(new Set());
+	let deleteOpen = $state(false);
+	let deleteTarget = $state<TreeNode | null>(null);
+	let deleteError = $state('');
+	let deleteBusy = $state(false);
+	let archivingPath = $state<string | null>(null);
+	let expanded = $state<Set<string>>(new Set());
 	let dragNode = $state<TreeNode | null>(null);
 	let dropTarget = $state<string | null>(null);
 
@@ -63,7 +89,7 @@
 	function flatten(nodes: TreeNode[], depth = 0, out: FlatNode[] = []): FlatNode[] {
 		for (const node of nodes) {
 			out.push({ node, depth });
-			if (node.type === 'dir' && node.children?.length && !collapsed.has(node.path)) {
+			if (node.type === 'dir' && node.children?.length && expanded.has(node.path)) {
 				flatten(node.children, depth + 1, out);
 			}
 		}
@@ -82,9 +108,19 @@
 
 	const items = $derived(flatten(tree));
 	const dirPaths = $derived(collectDirPaths(tree));
-	const allCollapsed = $derived(dirPaths.length > 0 && dirPaths.every((path) => collapsed.has(path)));
+	const allCollapsed = $derived(dirPaths.length > 0 && dirPaths.every((path) => !expanded.has(path)));
 	const currentPath = $derived(page.params.path ?? '');
 	const noteRoute = $derived(page.url.pathname.startsWith('/n/'));
+	const boardRoute = $derived(page.url.pathname.startsWith('/w/'));
+	const deleteKind = $derived(
+		deleteTarget?.type === 'dir'
+			? 'folder'
+			: deleteTarget?.type === 'board'
+				? 'whiteboard'
+				: deleteTarget?.type === 'image' || deleteTarget?.type === 'file'
+					? 'attachment'
+					: 'note'
+	);
 
 	afterNavigate(() => {
 		creating = null;
@@ -152,6 +188,12 @@
 		}
 	}
 
+	function nodeLabel(node: TreeNode): string {
+		if (node.type === 'note') return node.name.replace(/\.md$/i, '');
+		if (node.type === 'board') return node.name.replace(/\.excalidraw$/i, '');
+		return node.name;
+	}
+
 	function isEditable(target: EventTarget | null): boolean {
 		if (!(target instanceof HTMLElement)) return false;
 		return (
@@ -162,7 +204,7 @@
 		);
 	}
 
-	function startCreate(parent: string, type: 'note' | 'folder', depth: number) {
+	function startCreate(parent: string, type: 'note' | 'folder' | 'whiteboard', depth: number) {
 		creating = { parent, type, depth };
 		createName = '';
 		createError = '';
@@ -185,22 +227,35 @@
 			createError = 'Enter a name.';
 			return;
 		}
+		const parent = creating.parent;
 		createBusy = true;
 		createError = '';
 		try {
 			if (creating.type === 'folder') {
-				const path = folderPathForName(name, creating.parent);
+				const path = folderPathForName(name, parent);
 				await api.createDir(fetch, path);
 				creating = null;
 				createName = '';
+				expandFolder(parent);
 				toast(`Created folder ${path}.`);
 				await refreshTree();
 				return;
 			}
-			const path = notePathInDir(name, creating.parent);
+			if (creating.type === 'whiteboard') {
+				const path = whiteboardPathInDir(name, parent);
+				const created = await api.createWhiteboard(fetch, path);
+				creating = null;
+				createName = '';
+				expandFolder(parent);
+				await refreshTree();
+				await goto(whiteboardHref(created.path));
+				return;
+			}
+			const path = notePathInDir(name, parent);
 			const created = await api.createNote(fetch, { path, content: frontmatterForTitle(name) });
 			creating = null;
 			createName = '';
+			expandFolder(parent);
 			await refreshTree();
 			await goto(noteHref(created.path));
 		} catch (error) {
@@ -211,12 +266,17 @@
 	}
 
 	function startRename(node: TreeNode, depth: number) {
-		if (node.type !== 'note' && node.type !== 'dir') return;
+		if (node.type !== 'note' && node.type !== 'dir' && node.type !== 'board') return;
+		const type = node.type === 'dir' ? 'dir' : node.type === 'board' ? 'board' : 'note';
+		const name =
+			node.type === 'dir'
+				? node.name
+				: node.name.replace(node.type === 'board' ? /\.excalidraw$/i : /\.md$/i, '');
 		renaming = {
 			path: node.path,
-			type: node.type === 'dir' ? 'dir' : 'note',
+			type,
 			id: node.id,
-			name: node.type === 'dir' ? node.name : node.name.replace(/\.md$/i, ''),
+			name,
 			depth
 		};
 		renameName = renaming.name;
@@ -233,14 +293,21 @@
 	}
 
 	function toggleFolder(path: string) {
-		const next = new Set(collapsed);
+		const next = new Set(expanded);
 		if (next.has(path)) next.delete(path);
 		else next.add(path);
-		collapsed = next;
+		expanded = next;
+	}
+
+	function expandFolder(path: string) {
+		if (!path || expanded.has(path)) return;
+		const next = new Set(expanded);
+		next.add(path);
+		expanded = next;
 	}
 
 	function toggleAllFolders() {
-		collapsed = allCollapsed ? new Set<string>() : new Set(dirPaths);
+		expanded = allCollapsed ? new Set(dirPaths) : new Set<string>();
 	}
 
 	function canDropInto(node: TreeNode, targetDir: string): boolean {
@@ -299,7 +366,7 @@
 		try {
 			if (node.type === 'dir') {
 				const result = await api.moveDir(fetch, node.path, newPath, true);
-				remapCollapsed(node.path, result.path);
+				remapExpanded(node.path, result.path);
 				await refreshTree();
 				await navigateAfterDirMove(node.path, result.path);
 				toast(`Moved ${node.name} to ${where}.`);
@@ -320,17 +387,17 @@
 		}
 	}
 
-	function remapCollapsed(oldPath: string, newPath: string) {
-		const affected = [...collapsed].filter(
+	function remapExpanded(oldPath: string, newPath: string) {
+		const affected = [...expanded].filter(
 			(path) => path === oldPath || path.startsWith(oldPath + '/')
 		);
 		if (!affected.length) return;
-		const next = new Set(collapsed);
+		const next = new Set(expanded);
 		for (const path of affected) {
 			next.delete(path);
 			next.add(newPath + path.slice(oldPath.length));
 		}
-		collapsed = next;
+		expanded = next;
 	}
 
 	async function submitRename(event: SubmitEvent) {
@@ -354,6 +421,7 @@
 					return;
 				}
 				const result = await api.moveDir(fetch, oldPath, newPath, true);
+				remapExpanded(oldPath, result.path);
 				const notes = result.notes_moved === 1 ? '1 note' : `${result.notes_moved} notes`;
 				const links = result.links_rewritten
 					? ` ${result.links_rewritten} note${result.links_rewritten === 1 ? '' : 's'} had links rewritten.`
@@ -362,6 +430,25 @@
 				renaming = null;
 				await refreshTree();
 				await navigateAfterDirMove(oldPath, result.path);
+				return;
+			}
+
+			if (type === 'board') {
+				const newPath = whiteboardPathForName(name, oldPath);
+				if (newPath === oldPath) {
+					renaming = null;
+					return;
+				}
+				const result = await api.moveWhiteboard(fetch, oldPath, newPath, true);
+				const links = result.links_rewritten
+					? ` ${result.links_rewritten} note${result.links_rewritten === 1 ? '' : 's'} had links rewritten.`
+					: '';
+				toast(`Renamed to ${result.whiteboard.path}.${links}`);
+				renaming = null;
+				await refreshTree();
+				if (boardRoute && currentPath === oldPath) {
+					await goto(whiteboardHref(result.whiteboard.path), { replaceState: true });
+				}
 				return;
 			}
 
@@ -391,12 +478,133 @@
 		}
 	}
 
+	async function archiveNode(node: TreeNode) {
+		if (archivingPath || isArchivedPath(node.path)) return;
+		if (node.type === 'note' && !node.id) {
+			toast('This note cannot be archived here.', 'error');
+			return;
+		}
+		const destination = archivePathFor(node.path);
+		archivingPath = node.path;
+		try {
+			if (node.type === 'dir') {
+				const result = await api.moveDir(fetch, node.path, destination, true);
+				remapExpanded(node.path, result.path);
+				await refreshTree();
+				await navigateAfterDirMove(node.path, result.path);
+				const notes = result.notes_moved === 1 ? '1 note' : `${result.notes_moved} notes`;
+				const links = result.links_rewritten
+					? ` ${result.links_rewritten} note${result.links_rewritten === 1 ? '' : 's'} had links rewritten.`
+					: '';
+				toast(`Archived to ${result.path}. ${notes} moved.${links}`);
+				return;
+			}
+			if (node.type === 'board') {
+				const result = await api.moveWhiteboard(fetch, node.path, destination, true);
+				const links = result.links_rewritten
+					? ` ${result.links_rewritten} note${result.links_rewritten === 1 ? '' : 's'} had links rewritten.`
+					: '';
+				await refreshTree();
+				if (boardRoute && currentPath === node.path) {
+					await goto(whiteboardHref(result.whiteboard.path), { replaceState: true });
+				}
+				toast(`Archived to ${result.whiteboard.path}.${links}`);
+				return;
+			}
+			if (node.type !== 'note' || !node.id) return;
+			const result = await api.moveNote(fetch, node.id, destination, true);
+			const links = result.links_rewritten
+				? ` ${result.links_rewritten} note${result.links_rewritten === 1 ? '' : 's'} had links rewritten.`
+				: '';
+			await refreshTree();
+			if (noteRoute && currentPath === node.path) {
+				await goto(noteHref(result.note.path), { replaceState: true });
+			}
+			toast(`Archived to ${result.note.path}.${links}`);
+		} catch (error) {
+			toast(error instanceof ApiError ? error.message : 'Could not archive it.', 'error');
+		} finally {
+			archivingPath = null;
+		}
+	}
+
+	function openDelete(node: TreeNode) {
+		if (
+			node.type !== 'note' &&
+			node.type !== 'board' &&
+			node.type !== 'dir' &&
+			node.type !== 'image' &&
+			node.type !== 'file'
+		)
+			return;
+		deleteTarget = node;
+		deleteError = '';
+		deleteBusy = false;
+		deleteOpen = true;
+	}
+
+	async function confirmDelete() {
+		if (!deleteTarget || deleteBusy) return;
+		const node = deleteTarget;
+		deleteBusy = true;
+		deleteError = '';
+		try {
+			let message = `Moved ${nodeLabel(node)} to trash.`;
+			if (node.type === 'note') {
+				const current = await api.noteByPath(fetch, node.path);
+				await api.deleteNote(fetch, current.id, current.etag);
+			} else if (node.type === 'board') {
+				const current = await api.getWhiteboard(fetch, node.path);
+				await api.deleteWhiteboard(fetch, node.path, current.etag);
+			} else if (node.type === 'image' || node.type === 'file') {
+				const info = await api.attachmentInfo(fetch, node.path);
+				await api.deleteAttachment(fetch, node.path, info.etag);
+			} else if (node.type === 'dir') {
+				const info = await api.dirInfo(fetch, node.path);
+				const result = await api.deleteDir(fetch, node.path, info.etag);
+				const parts: string[] = [];
+				if (result.notes_deleted) {
+					parts.push(`${result.notes_deleted} note${result.notes_deleted === 1 ? '' : 's'}`);
+				}
+				if (result.whiteboards_deleted) {
+					parts.push(
+						`${result.whiteboards_deleted} whiteboard${result.whiteboards_deleted === 1 ? '' : 's'}`
+					);
+				}
+				if (result.attachments_deleted) {
+					parts.push(
+						`${result.attachments_deleted} attachment${result.attachments_deleted === 1 ? '' : 's'}`
+					);
+				}
+				message = `Moved folder ${nodeLabel(node)} to trash${parts.length ? ` (${parts.join(', ')})` : ''}.`;
+			} else {
+				return;
+			}
+			deleteOpen = false;
+			deleteTarget = null;
+			toast(message);
+			await refreshTree();
+			if (
+				currentPath === node.path ||
+				(node.type === 'dir' && currentPath.startsWith(node.path + '/'))
+			) {
+				await goto('/notes', { replaceState: true });
+			}
+		} catch (error) {
+			deleteError = error instanceof ApiError ? error.message : 'Could not delete it.';
+		} finally {
+			deleteBusy = false;
+		}
+	}
+
 	async function navigateAfterDirMove(oldPath: string, newPath: string) {
 		const current = page.params.path ?? '';
-		if (current === oldPath) {
-			await goto(noteHref(newPath), { replaceState: true });
-		} else if (current.startsWith(oldPath + '/')) {
-			await goto(noteHref(newPath + current.slice(oldPath.length)), { replaceState: true });
+		if (current !== oldPath && !current.startsWith(oldPath + '/')) return;
+		const next = current === oldPath ? newPath : newPath + current.slice(oldPath.length);
+		if (boardRoute) {
+			await goto(whiteboardHref(next), { replaceState: true });
+		} else {
+			await goto(noteHref(next), { replaceState: true });
 		}
 	}
 </script>
@@ -417,12 +625,20 @@
 				<DropdownMenu.Item onSelect={() => startCreate(node.path, 'note', depth + 1)}>
 					New note
 				</DropdownMenu.Item>
+				<DropdownMenu.Item onSelect={() => startCreate(node.path, 'whiteboard', depth + 1)}>
+					New whiteboard
+				</DropdownMenu.Item>
 			{/if}
 			<DropdownMenu.Item onSelect={() => startCreate(node.path, 'folder', depth + 1)}>
 				New folder
 			</DropdownMenu.Item>
 			<DropdownMenu.Separator />
 			<DropdownMenu.Item onSelect={() => startRename(node, depth)}>Rename</DropdownMenu.Item>
+			{#if !isArchivedPath(node.path)}
+				<DropdownMenu.Item onSelect={() => void archiveNode(node)}>Archive</DropdownMenu.Item>
+			{/if}
+			<DropdownMenu.Separator />
+			<DropdownMenu.Item variant="destructive" onSelect={() => openDelete(node)}>Delete</DropdownMenu.Item>
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 {/snippet}
@@ -436,8 +652,48 @@
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="end" class="w-36">
+		<DropdownMenu.Content align="end" class="w-40">
 			<DropdownMenu.Item onSelect={() => startRename(node, depth)}>Rename</DropdownMenu.Item>
+			{#if !isArchivedPath(node.path)}
+				<DropdownMenu.Item onSelect={() => void archiveNode(node)}>Archive</DropdownMenu.Item>
+			{/if}
+			<DropdownMenu.Separator />
+			<DropdownMenu.Item variant="destructive" onSelect={() => openDelete(node)}>Delete</DropdownMenu.Item>
+		</DropdownMenu.Content>
+	</DropdownMenu.Root>
+{/snippet}
+
+{#snippet boardActions(node: TreeNode, depth: number)}
+	<DropdownMenu.Root>
+		<DropdownMenu.Trigger>
+			{#snippet child({ props })}
+				<Button {...props} variant="ghost" size="icon-xs" aria-label={`Actions for ${node.name}`}>
+					<MoreHorizontalIcon />
+				</Button>
+			{/snippet}
+		</DropdownMenu.Trigger>
+		<DropdownMenu.Content align="end" class="w-40">
+			<DropdownMenu.Item onSelect={() => startRename(node, depth)}>Rename</DropdownMenu.Item>
+			{#if !isArchivedPath(node.path)}
+				<DropdownMenu.Item onSelect={() => void archiveNode(node)}>Archive</DropdownMenu.Item>
+			{/if}
+			<DropdownMenu.Separator />
+			<DropdownMenu.Item variant="destructive" onSelect={() => openDelete(node)}>Delete</DropdownMenu.Item>
+		</DropdownMenu.Content>
+	</DropdownMenu.Root>
+{/snippet}
+
+{#snippet fileActions(node: TreeNode)}
+	<DropdownMenu.Root>
+		<DropdownMenu.Trigger>
+			{#snippet child({ props })}
+				<Button {...props} variant="ghost" size="icon-xs" aria-label={`Actions for ${node.name}`}>
+					<MoreHorizontalIcon />
+				</Button>
+			{/snippet}
+		</DropdownMenu.Trigger>
+		<DropdownMenu.Content align="end" class="w-40">
+			<DropdownMenu.Item variant="destructive" onSelect={() => openDelete(node)}>Delete</DropdownMenu.Item>
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 {/snippet}
@@ -449,9 +705,17 @@
 				<Input
 					data-inline-input
 					class="h-7 text-sm"
-					aria-label={creating?.type === 'folder' ? 'Folder name' : 'Note title'}
+					aria-label={creating?.type === 'folder'
+						? 'Folder name'
+						: creating?.type === 'whiteboard'
+							? 'Whiteboard name'
+							: 'Note title'}
 					bind:value={createName}
-					placeholder={creating?.type === 'folder' ? 'Folder name' : 'Note title'}
+					placeholder={creating?.type === 'folder'
+						? 'Folder name'
+						: creating?.type === 'whiteboard'
+							? 'Whiteboard name'
+							: 'Note title'}
 					spellcheck="false"
 					autocomplete="off"
 				/>
@@ -494,24 +758,24 @@
 <Sidebar.Provider style="--sidebar-width: 18rem">
 	<SidebarAutoClose />
 	<Sidebar.Root collapsible="offcanvas">
-		<Sidebar.Header class="border-sidebar-border border-b">
-			<div class="flex items-start justify-between gap-2">
-				<a
-					class="hover:bg-sidebar-accent -mx-2 min-w-0 rounded-md px-2 py-1.5 transition-colors"
-					href="/notes"
+		<Sidebar.Header class="border-sidebar-border border-b px-3 py-2.5">
+			<div class="flex items-center gap-1">
+				<Sidebar.MenuButton
+					class="min-w-0 flex-1 px-2.5 font-semibold tracking-tight"
 					title="All notes"
 					aria-label={`${data.me.instance_name || 'lewnotes'} — all notes`}
 				>
-					<span class="block truncate font-semibold tracking-tight"
-						>{data.me.instance_name || 'lewnotes'}</span
-					>
-					<span class="text-muted-foreground block text-xs">{data.me.username} · self-hosted</span>
-				</a>
+					{#snippet child({ props })}
+						<a {...props} href="/notes">
+							<span class="truncate">{data.me.instance_name || 'lewnotes'}</span>
+						</a>
+					{/snippet}
+				</Sidebar.MenuButton>
 				<Sidebar.Trigger class="md:hidden" />
 			</div>
 		</Sidebar.Header>
 
-		<div class="px-3 pt-3">
+		<div class="space-y-1 px-3 pt-3">
 			<Button
 				variant="outline"
 				class="h-8 w-full min-w-0 justify-between px-2.5 text-xs font-normal"
@@ -521,6 +785,24 @@
 				<Kbd class="border border-border bg-muted text-foreground text-[10px]">
 					{isMac ? '⌘K' : 'Alt K'}
 				</Kbd>
+			</Button>
+			<Button
+				href="/todos"
+				variant={page.url.pathname === '/todos' ? 'secondary' : 'ghost'}
+				class="h-8 w-full justify-start gap-2 px-2.5 text-xs font-normal"
+				aria-current={page.url.pathname === '/todos' ? 'page' : undefined}
+			>
+				<ListTodoIcon class="size-3.5" />
+				<span>Todos</span>
+			</Button>
+			<Button
+				href="/trash"
+				variant={page.url.pathname === '/trash' ? 'secondary' : 'ghost'}
+				class="h-8 w-full justify-start gap-2 px-2.5 text-xs font-normal"
+				aria-current={page.url.pathname === '/trash' ? 'page' : undefined}
+			>
+				<TrashIcon class="size-3.5" />
+				<span>Trash</span>
 			</Button>
 		</div>
 
@@ -562,22 +844,26 @@
 								>
 									<button
 										type="button"
-										class="flex min-w-0 flex-1 items-center gap-1 text-left"
-										aria-expanded={node.children?.length ? !collapsed.has(node.path) : undefined}
+										data-sidebar-folder={node.path}
+										class="flex min-w-0 flex-1 items-center gap-1 text-left text-sm"
+										aria-expanded={node.children?.length ? expanded.has(node.path) : undefined}
 										onclick={() => toggleFolder(node.path)}
 									>
 										{#if node.children?.length}
-											{#if collapsed.has(node.path)}
-												<ChevronRightIcon class="text-muted-foreground size-3 shrink-0" />
-											{:else}
+											{#if expanded.has(node.path)}
 												<ChevronDownIcon class="text-muted-foreground size-3 shrink-0" />
+											{:else}
+												<ChevronRightIcon class="text-muted-foreground size-3 shrink-0" />
 											{/if}
 										{:else}
 											<span class="size-3 shrink-0"></span>
 										{/if}
-										<span
-											class="text-muted-foreground min-w-0 flex-1 truncate text-[11px] font-medium tracking-[0.12em] uppercase"
-										>
+										{#if node.children?.length && expanded.has(node.path)}
+											<FolderOpenIcon class="text-muted-foreground size-4 shrink-0" />
+										{:else}
+											<FolderIcon class="text-muted-foreground size-4 shrink-0" />
+										{/if}
+										<span class="min-w-0 flex-1 truncate">
 											{node.name}
 										</span>
 									</button>
@@ -609,6 +895,11 @@
 									>
 										{#snippet child({ props })}
 											<a {...props} href={noteHref(node.path)} draggable="false">
+												{#if node.todo}
+													<ListTodoIcon class="text-muted-foreground" />
+												{:else}
+													<FileTextIcon class="text-muted-foreground" />
+												{/if}
 												<span class="truncate">{node.name.replace(/\.md$/i, '')}</span>
 											</a>
 										{/snippet}
@@ -620,10 +911,33 @@
 									</div>
 								</Sidebar.MenuItem>
 							{/if}
+						{:else if node.type === 'board'}
+							{#if renaming?.path === node.path}
+								{@render renameRow(item.depth)}
+							{:else}
+								<Sidebar.MenuItem class="group/row flex items-center gap-1 pr-1">
+									<Sidebar.MenuButton
+										class="min-w-0 flex-1"
+										style="padding-left: {0.5 + item.depth * 0.75}rem"
+									>
+										{#snippet child({ props })}
+											<a {...props} href={whiteboardHref(node.path)} draggable="false">
+												<PresentationIcon class="text-muted-foreground" />
+												<span class="truncate">{node.name.replace(/\.excalidraw$/i, '')}</span>
+											</a>
+										{/snippet}
+									</Sidebar.MenuButton>
+									<div
+										class="flex items-center opacity-100 md:opacity-0 md:group-focus-within/row:opacity-100 md:group-hover/row:opacity-100"
+									>
+										{@render boardActions(node, item.depth)}
+									</div>
+								</Sidebar.MenuItem>
+							{/if}
 						{:else}
-							<Sidebar.MenuItem>
+							<Sidebar.MenuItem class="group/row flex items-center gap-1 pr-1">
 								<a
-									class="text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm transition-colors"
+									class="text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm transition-colors"
 									style="padding-left: {0.5 + item.depth * 0.75}rem"
 									href={fileHref(node.path)}
 									target="_blank"
@@ -632,6 +946,11 @@
 									<span class="truncate">{node.name}</span>
 									<span class="text-[10px] uppercase">{node.type}</span>
 								</a>
+								<div
+									class="flex items-center opacity-100 md:opacity-0 md:group-focus-within/row:opacity-100 md:group-hover/row:opacity-100"
+								>
+									{@render fileActions(node)}
+								</div>
 							</Sidebar.MenuItem>
 						{/if}
 					{/each}
@@ -691,7 +1010,7 @@
 		</Sidebar.Footer>
 	</Sidebar.Root>
 
-	<Sidebar.Inset class="min-w-0">
+	<Sidebar.Inset class={boardRoute ? 'h-dvh min-w-0 overflow-hidden' : 'min-w-0'}>
 		<header
 			class="border-border bg-background/95 sticky top-0 z-30 flex items-center gap-2 border-b px-3 py-2 backdrop-blur md:hidden"
 		>
@@ -703,15 +1022,43 @@
 		</header>
 
 		<div
-			class={noteRoute
-				? 'mx-auto max-w-4xl px-4 py-6 sm:px-10 sm:py-10'
-				: 'mx-auto max-w-3xl px-5 py-8 sm:px-8 sm:py-12'}
+			class={boardRoute
+				? 'flex min-h-0 flex-1 flex-col'
+				: noteRoute
+					? 'mx-auto max-w-4xl px-4 py-6 sm:px-10 sm:py-10'
+					: 'mx-auto max-w-3xl px-5 py-8 sm:px-8 sm:py-12'}
 		>
 			{@render children()}
 		</div>
 	</Sidebar.Inset>
 </Sidebar.Provider>
 
+<Dialog.Root bind:open={deleteOpen}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>Delete {deleteKind}?</Dialog.Title>
+			<Dialog.Description>
+				{#if deleteTarget?.type === 'dir'}
+					“{nodeLabel(deleteTarget)}” and everything inside it will be moved to
+					<code class="font-mono text-xs">.lewnotes/trash</code> on the server.
+				{:else}
+					“{deleteTarget ? nodeLabel(deleteTarget) : ''}” will be moved to
+					<code class="font-mono text-xs">.lewnotes/trash</code> on the server.
+				{/if}
+			</Dialog.Description>
+		</Dialog.Header>
+		{#if deleteError}
+			<p class="text-destructive text-sm" role="alert">{deleteError}</p>
+		{/if}
+		<Dialog.Footer>
+			<Dialog.Close class={buttonVariants({ variant: 'outline' })}>Cancel</Dialog.Close>
+			<Button variant="destructive" disabled={deleteBusy} onclick={confirmDelete}>
+				{deleteBusy ? 'Deleting…' : `Delete ${deleteKind}`}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
 <SearchPalette bind:open={searchOpen} onchanged={refreshTree} onsignout={logout} />
 <SettingsDialog bind:open={settingsOpen} />
-<Toaster theme="dark" position="bottom-right" richColors closeButton />
+<Toaster position="bottom-right" richColors closeButton />

@@ -27,6 +27,8 @@ var (
 	ErrNotSetup = errors.New("setup required")
 	// ErrInvalidTokenName means a device token name failed validation.
 	ErrInvalidTokenName = errors.New("invalid token name")
+	// ErrInvalidInstanceName means an instance name failed validation.
+	ErrInvalidInstanceName = errors.New("invalid instance name")
 )
 
 const (
@@ -157,6 +159,28 @@ func (s *Service) InstanceName(ctx context.Context) (string, error) {
 	return user.InstanceName, nil
 }
 
+// RenameInstance updates the owner-visible instance name.
+func (s *Service) RenameInstance(ctx context.Context, userID, instanceName string) (string, error) {
+	instanceName = strings.TrimSpace(instanceName)
+	if err := validateInstanceName(instanceName); err != nil {
+		return "", err
+	}
+	if err := s.store.SetInstanceName(ctx, userID, instanceName); err != nil {
+		return "", err
+	}
+	return instanceName, nil
+}
+
+func validateInstanceName(instanceName string) error {
+	if instanceName == "" {
+		return fmt.Errorf("%w: enter an instance name", ErrInvalidInstanceName)
+	}
+	if utf8.RuneCountInString(instanceName) > 64 {
+		return fmt.Errorf("%w: instance name must be at most 64 characters", ErrInvalidInstanceName)
+	}
+	return nil
+}
+
 // Setup creates the owner account and signs it in. It fails if a user exists.
 func (s *Service) Setup(ctx context.Context, password, instanceName string, meta RequestMeta) (Session, User, error) {
 	if err := ValidatePassword(password); err != nil {
@@ -166,8 +190,8 @@ func (s *Service) Setup(ctx context.Context, password, instanceName string, meta
 	if instanceName == "" {
 		instanceName = "lewnotes"
 	}
-	if utf8.RuneCountInString(instanceName) > 64 {
-		return Session{}, User{}, fmt.Errorf("instance name must be at most 64 characters")
+	if err := validateInstanceName(instanceName); err != nil {
+		return Session{}, User{}, err
 	}
 
 	hash, err := HashPassword(password, s.argon)

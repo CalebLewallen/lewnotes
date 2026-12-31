@@ -14,6 +14,7 @@ import (
 	"github.com/caleblewallen/lewnotes/cli/client"
 	"github.com/caleblewallen/lewnotes/cli/internal/config"
 	"github.com/caleblewallen/lewnotes/cli/skills"
+	"golang.org/x/term"
 )
 
 // parseCommandFlags allows flags before or after positional arguments, which
@@ -138,11 +139,13 @@ func runConfigSet(a *app, args []string) int {
 			return a.out.fail(&usageError{message: err.Error()})
 		}
 		cfg.Server = origin
+		value = origin
 	case "device_name":
 		if strings.TrimSpace(value) == "" {
 			return a.out.fail(&usageError{message: "device_name cannot be empty"})
 		}
 		cfg.DeviceName = strings.TrimSpace(value)
+		value = cfg.DeviceName
 	case "token":
 		return a.out.fail(&usageError{message: "config set token is disabled; use `lewnotes login`"})
 	default:
@@ -199,6 +202,9 @@ func runNoteShow(a *app, args []string) int {
 	}
 	if err := requireArgs(rest, 1, "ref"); err != nil {
 		return a.out.fail(err)
+	}
+	if len(rest) > 1 {
+		return a.out.fail(&usageError{message: "note show takes one ref"})
 	}
 	if err := a.connect(true); err != nil {
 		return a.out.fail(err)
@@ -354,6 +360,9 @@ func runNoteEdit(a *app, args []string) int {
 	if err := requireArgs(rest, 1, "ref"); err != nil {
 		return a.out.fail(err)
 	}
+	if len(rest) > 1 {
+		return a.out.fail(&usageError{message: "note edit takes one ref"})
+	}
 	editor := firstNonEmpty(os.Getenv("VISUAL"), os.Getenv("EDITOR"))
 	if editor == "" {
 		return a.out.fail(&usageError{message: "set $VISUAL or $EDITOR to edit notes"})
@@ -426,6 +435,9 @@ func runNoteRemove(a *app, args []string) int {
 	if err := requireArgs(rest, 1, "ref"); err != nil {
 		return a.out.fail(err)
 	}
+	if len(rest) > 1 {
+		return a.out.fail(&usageError{message: "note rm takes one ref"})
+	}
 	if !*yes && !stdinIsTerminal() {
 		return a.out.fail(&usageError{message: "refusing to delete without --yes when stdin is not a terminal"})
 	}
@@ -456,6 +468,9 @@ func runNoteMove(a *app, args []string) int {
 	}
 	if err := requireArgs(rest, 2, "ref", "new-path"); err != nil {
 		return a.out.fail(err)
+	}
+	if len(rest) > 2 {
+		return a.out.fail(&usageError{message: "note mv takes a ref and one new path"})
 	}
 	newPath := strings.TrimPrefix(strings.TrimSpace(rest[1]), "/")
 	if newPath == "" {
@@ -490,6 +505,9 @@ func runNoteLinks(a *app, args []string) int {
 	if err := requireArgs(rest, 1, "ref"); err != nil {
 		return a.out.fail(err)
 	}
+	if len(rest) > 1 {
+		return a.out.fail(&usageError{message: "note links takes one ref"})
+	}
 	if err := a.connect(true); err != nil {
 		return a.out.fail(err)
 	}
@@ -521,6 +539,9 @@ func runNoteBacklinks(a *app, args []string) int {
 	}
 	if err := requireArgs(rest, 1, "ref"); err != nil {
 		return a.out.fail(err)
+	}
+	if len(rest) > 1 {
+		return a.out.fail(&usageError{message: "note backlinks takes one ref"})
 	}
 	if err := a.connect(true); err != nil {
 		return a.out.fail(err)
@@ -573,7 +594,11 @@ func runSearch(a *app, args []string) int {
 	}
 	return a.out.list(items, func() {
 		for _, hit := range result.Hits {
-			fmt.Fprintf(a.out.out, "%s\t%s\t%s\n", hit.Path, hit.Title, stripMarks(hit.Snippet))
+			path := hit.Path
+			if hit.Type == "todo" && hit.Line > 0 {
+				path = fmt.Sprintf("%s:%d", hit.Path, hit.Line)
+			}
+			fmt.Fprintf(a.out.out, "%s\t%s\t%s\n", path, hit.Title, stripMarks(hit.Snippet))
 		}
 	})
 }
@@ -628,7 +653,14 @@ func runIndexRescan(a *app, args []string) int {
 	})
 }
 
-func runSkillsPrint(a *app) int {
+func runSkillsPrint(a *app, args []string) int {
+	rest, err := parseCommandFlags(flag.NewFlagSet("skills print", flag.ContinueOnError), args)
+	if err != nil {
+		return a.out.fail(err)
+	}
+	if len(rest) != 0 {
+		return a.out.fail(&usageError{message: "skills print takes no arguments"})
+	}
 	content := skills.Content
 	return a.out.ok(map[string]string{"name": "lewnotes-cli", "content": content}, func() {
 		fmt.Fprint(a.out.out, content)
@@ -665,6 +697,9 @@ func runCompletion(a *app, args []string) int {
 	if err := requireArgs(rest, 1, "shell"); err != nil {
 		return a.out.fail(err)
 	}
+	if len(rest) > 1 {
+		return a.out.fail(&usageError{message: "completion takes one shell"})
+	}
 	script, err := completionScript(rest[0])
 	if err != nil {
 		return a.out.fail(err)
@@ -695,21 +730,52 @@ func stripMarks(snippet string) string {
 }
 
 func stdinIsTerminal() bool {
-	info, err := os.Stdin.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }
 
 func completionScript(shell string) (string, error) {
-	names := []string{"version", "login", "logout", "whoami", "config", "note", "search", "index", "skills", "completion", "help"}
-	words := strings.Join(names, " ")
+	topLevel := strings.Join(completionNames(catalog), " ")
+	var withChildren []CommandInfo
+	for _, command := range catalog {
+		if len(command.Children) > 0 {
+			withChildren = append(withChildren, command)
+		}
+	}
 	switch shell {
 	case "bash":
-		return fmt.Sprintf("_lewnotes() {\n  local cur=\"${COMP_WORDS[COMP_CWORD]}\"\n  COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n}\ncomplete -F _lewnotes lewnotes\n", words), nil
+		var b strings.Builder
+		fmt.Fprintf(&b, "_lewnotes() {\n  local cur=\"${COMP_WORDS[COMP_CWORD]}\"\n  if [ \"$COMP_CWORD\" -eq 1 ]; then\n    COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n    return\n  fi\n  case \"${COMP_WORDS[1]}\" in\n", topLevel)
+		for _, command := range withChildren {
+			fmt.Fprintf(&b, "    %s) COMPREPLY=( $(compgen -W %q -- \"$cur\") ) ;;\n", command.Name, strings.Join(completionNames(command.Children), " "))
+		}
+		b.WriteString("  esac\n}\ncomplete -F _lewnotes lewnotes\n")
+		return b.String(), nil
 	case "zsh":
-		return fmt.Sprintf("#compdef lewnotes\n_lewnotes() {\n  compadd -- %s\n}\ncompdef _lewnotes lewnotes\n", words), nil
+		var b strings.Builder
+		b.WriteString("#compdef lewnotes\n_lewnotes() {\n  local -a commands\n  if (( CURRENT == 2 )); then\n")
+		fmt.Fprintf(&b, "    commands=(%s)\n", topLevel)
+		b.WriteString("  else\n    case ${words[2]} in\n")
+		for _, command := range withChildren {
+			fmt.Fprintf(&b, "      %s) commands=(%s) ;;\n", command.Name, strings.Join(completionNames(command.Children), " "))
+		}
+		b.WriteString("      *) commands=() ;;\n    esac\n  fi\n  compadd -- $commands\n}\ncompdef _lewnotes lewnotes\n")
+		return b.String(), nil
 	case "fish":
-		return fmt.Sprintf("complete -c lewnotes -f -a %q\n", words), nil
+		var b strings.Builder
+		fmt.Fprintf(&b, "complete -c lewnotes -f -n \"__fish_use_subcommand\" -a %q\n", topLevel)
+		for _, command := range withChildren {
+			fmt.Fprintf(&b, "complete -c lewnotes -f -n \"__fish_seen_subcommand_from %s\" -a %q\n", command.Name, strings.Join(completionNames(command.Children), " "))
+		}
+		return b.String(), nil
 	default:
 		return "", &usageError{message: "shell must be bash, zsh, or fish"}
 	}
+}
+
+func completionNames(commands []CommandInfo) []string {
+	names := make([]string, 0, len(commands))
+	for _, command := range commands {
+		names = append(names, command.Name)
+	}
+	return names
 }

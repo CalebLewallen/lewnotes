@@ -4,7 +4,7 @@ Guide for anyone — human or AI — working in this repository. Read this first
 
 ## What this is
 
-lewnotes is a self-hostable, single-tenant notes server. Files are the source of truth; SQLite is a rebuildable index plus server state. The HTTP API is the product; the web UI, CLI, and TUI are peers over it.
+lewnotes is a self-hostable, single-tenant notes server. Files are the source of truth; SQLite is a rebuildable index plus server state. The HTTP API is the product; the web UI and CLI are peers over it.
 
 - **Spec:** `lewnotes-spec.md` (formats, API surface, auth, milestones, open questions)
 - **Build plan:** `.agents/plans/2026-11-24-build-slices.md` (what to do next)
@@ -15,9 +15,10 @@ lewnotes is a self-hostable, single-tenant notes server. Files are the source of
 
 ```
 server/   Go module: lewnotes-core (HTTP API, vault, index, auth, embedded SPA)
-cli/      Go module: lewnotes binary (CLI + TUI) and client/ HTTP package
+cli/      Go module: lewnotes binary (CLI) and client/ HTTP package
 web/      SvelteKit 5 SPA, Tailwind 4, shadcn-svelte components
-docker/   Dockerfile + compose
+docker/   Dockerfile + compose (release and dev)
+scripts/  build-web.sh and install.sh (curl installer with agent skill selection)
 .agents/  skills/, rules/, plans/, walkthroughs/
 ```
 
@@ -40,7 +41,11 @@ cd web && npm run check
 bash scripts/build-web.sh                      # build + refresh server/internal/webui/dist
 
 # docker
-docker compose -f docker/docker-compose.yml up --build
+docker compose -f docker/docker-compose.dev.yml up --build
+docker compose -f docker/docker-compose.yml up -d
+
+# installer
+sh -n scripts/install.sh
 ```
 
 ## Invariants
@@ -58,6 +63,14 @@ docker compose -f docker/docker-compose.yml up --build
 
 - **Plan before multi-step work.** Add or update a file in `.agents/plans/` (`YYYY-MM-DD-<slug>.md`) before writing code that spans more than one slice of behavior. Update the plan's status table as you go; don't leave it stale.
 - **Walkthrough after.** When a slice is finished, write `.agents/walkthroughs/YYYY-MM-DD-<slug>.md`: what changed, what you verified, what you learned, what's next.
+- **Keep CLI skills current.** `cli/skills/lewnotes-cli/SKILL.md` is the runtime
+  guide agents read (`lewnotes skills print` / `skills install`). When a slice
+  adds or changes CLI commands, flags, output shapes, todo/note conventions, or
+  agent-facing workflows, update the skill (including its `description`
+  frontmatter, which controls when it loads) and the `skills-print` golden in
+  the same change. Periodically pause to audit the skill against
+  `lewnotes help --json`, the OpenAPI document, and recent slices, and remind
+  the owner when that audit is due.
 - **One slice at a time.** The plan defines "done when" checks. Run them; do not mark a slice done on a compile alone.
 - **Decisions.** If you must deviate from the spec, record the change in the spec's open-questions/decision log in the same change.
 

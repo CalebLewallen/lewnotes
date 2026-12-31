@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -191,47 +190,24 @@ func runHandoffLogin(a *app, cfg config.File, cfgPath, positional string, noBrow
 		return a.out.fail(err)
 	}
 
-	var listener net.Listener
-	redirectURI := ""
-	if !noBrowser && interactive {
-		listener, err = net.Listen("tcp", "127.0.0.1:0")
-		if err == nil {
-			redirectURI = "http://" + listener.Addr().String() + "/cb"
-		}
-	}
-
 	createCtx, createCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	created, err := c.CreateLogin(createCtx, client.CreateLoginInput{
-		PublicKey:   key.Public,
-		State:       state,
-		DeviceName:  deviceName,
-		Client:      fmt.Sprintf("lewnotes/%s (%s/%s)", version, runtime.GOOS, runtime.GOARCH),
-		RedirectURI: redirectURI,
+		PublicKey:  key.Public,
+		State:      state,
+		DeviceName: deviceName,
+		Client:     fmt.Sprintf("lewnotes/%s (%s/%s)", version, runtime.GOOS, runtime.GOARCH),
 	})
 	createCancel()
 	if err != nil {
-		if listener != nil {
-			_ = listener.Close()
-		}
 		return a.out.fail(err)
 	}
 
-	var browserServer *http.Server
-	if listener != nil {
-		browserServer = serveLoopback(listener)
-		defer func() {
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			_ = browserServer.Shutdown(shutdownCtx)
-		}()
-	}
-
-	if redirectURI != "" {
+	// Approval stays on the server's own page and the CLI finishes by polling,
+	// so the browser is never redirected to a loopback port on the CLI host.
+	if !noBrowser && (interactive || forceOpen) {
 		fmt.Fprintf(os.Stderr, "Opening %s\n", created.ApproveURL)
 		fmt.Fprintln(os.Stderr, "Waiting for approval in your browser…  (Ctrl-C to cancel)")
-		if forceOpen || interactive {
-			openBrowser(created.ApproveURL)
-		}
+		openBrowser(created.ApproveURL)
 	} else {
 		fmt.Fprintf(os.Stderr, "Open  %s\n", created.DeviceURL)
 		fmt.Fprintf(os.Stderr, "Code  %s          (expires in %s)\n",
@@ -351,27 +327,6 @@ func waitForApproval(a *app, c *client.Client, created client.LoginCreated, stat
 	}
 }
 
-// serveLoopback answers the browser redirect with a small confirmation page.
-// It never carries a secret: the CLI fetches the ciphertext with its state.
-func serveLoopback(listener net.Listener) *http.Server {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/cb", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><title>lewnotes</title>
-<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem">
-<h1 style="font-size:1.25rem">Authenticated</h1>
-<p>You can close this tab and return to the terminal.</p>`)
-	})
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			fmt.Fprintf(os.Stderr, "lewnotes: browser callback stopped: %v\n", err)
-		}
-	}()
-	return srv
-}
-
 func runLogout(a *app, args []string) int {
 	fs := flag.NewFlagSet("logout", flag.ContinueOnError)
 	revoke := fs.Bool("revoke", false, "revoke the token server-side")
@@ -428,7 +383,14 @@ func runLogout(a *app, args []string) int {
 	})
 }
 
-func runWhoami(a *app) int {
+func runWhoami(a *app, args []string) int {
+	rest, err := parseCommandFlags(flag.NewFlagSet("whoami", flag.ContinueOnError), args)
+	if err != nil {
+		return a.out.fail(err)
+	}
+	if len(rest) != 0 {
+		return a.out.fail(&usageError{message: "whoami takes no arguments"})
+	}
 	if err := a.connect(true); err != nil {
 		return a.out.fail(err)
 	}

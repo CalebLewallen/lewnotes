@@ -13,10 +13,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caleblewallen/lewnotes/server/internal/attachments"
 	"github.com/caleblewallen/lewnotes/server/internal/auth"
+	"github.com/caleblewallen/lewnotes/server/internal/boards"
 	"github.com/caleblewallen/lewnotes/server/internal/events"
 	"github.com/caleblewallen/lewnotes/server/internal/index"
 	"github.com/caleblewallen/lewnotes/server/internal/notes"
+	"github.com/caleblewallen/lewnotes/server/internal/prefs"
+	"github.com/caleblewallen/lewnotes/server/internal/settings"
+	"github.com/caleblewallen/lewnotes/server/internal/todos"
+	"github.com/caleblewallen/lewnotes/server/internal/trash"
 	"github.com/caleblewallen/lewnotes/server/internal/vault"
 )
 
@@ -42,16 +48,27 @@ func (c *testClock) Advance(d time.Duration) {
 }
 
 type testEnv struct {
-	handler http.Handler
-	ix      *index.Index
-	svc     *auth.Service
-	notes   *notes.Service
-	hub     *events.Hub
-	logs    *bytes.Buffer
-	clock   *testClock
+	handler     http.Handler
+	ix          *index.Index
+	svc         *auth.Service
+	notes       *notes.Service
+	attachments *attachments.Service
+	boards      *boards.Service
+	todos       *todos.Service
+	trash       *trash.Service
+	scanner     *index.Scanner
+	vault       *vault.Vault
+	hub         *events.Hub
+	logs        *bytes.Buffer
+	clock       *testClock
 }
 
 func newTestEnv(t *testing.T, loginLimit int) *testEnv {
+	t.Helper()
+	return newTestEnvWithAttachmentLimit(t, loginLimit, 50<<20)
+}
+
+func newTestEnvWithAttachmentLimit(t *testing.T, loginLimit int, attachmentMaxBytes int64) *testEnv {
 	t.Helper()
 
 	ix, err := index.Open(filepath.Join(t.TempDir(), "lewnotes.db"))
@@ -78,19 +95,43 @@ func newTestEnv(t *testing.T, loginLimit int) *testEnv {
 		t.Fatalf("vault.Open() error = %v", err)
 	}
 	hub := events.New(events.Options{Buffer: 100})
-	noteSvc := notes.New(notes.Options{Vault: v, Index: ix, Events: hub, Logger: logger})
+	noteSvc := notes.New(notes.Options{Vault: v, Index: ix, Events: hub, Logger: logger, Attachments: "attachments"})
+	attachmentSvc := attachments.New(attachments.Options{
+		Vault: v, Index: ix, Events: hub, Logger: logger, MaxBytes: attachmentMaxBytes,
+	})
+	boardSvc := boards.New(boards.Options{Vault: v, Index: ix, Notes: noteSvc, Events: hub, Logger: logger})
+	todoSvc := todos.New(todos.Options{
+		Vault: v, Notes: noteSvc, Index: ix, Events: hub, Logger: logger,
+		Now: clock.Now,
+	})
+	scanner := index.NewScanner(v, ix, logger)
+	scanner.AddPostScan(attachmentSvc.SyncIndex)
+	scanner.AddPostScan(boardSvc.SyncIndex)
+	scanner.AddPostScan(todoSvc.SyncIndex)
+	trashSvc := trash.New(trash.Options{Vault: v, Scanner: scanner, Events: hub, Logger: logger})
 
 	handler := NewRouter(Options{
-		Version:      "test",
-		Started:      clock.Now(),
-		Logger:       logger,
-		Index:        ix,
-		Auth:         svc,
-		Notes:        noteSvc,
-		Events:       hub,
-		LoginLimiter: auth.NewLimiter(auth.LimiterOptions{Limit: loginLimit, Window: time.Minute, Now: clock.Now}),
+		Version:       "test",
+		Started:       clock.Now(),
+		Logger:        logger,
+		Index:         ix,
+		Auth:          svc,
+		Notes:         noteSvc,
+		Attachments:   attachmentSvc,
+		Boards:        boardSvc,
+		Todos:         todoSvc,
+		Trash:         trashSvc,
+		Events:        hub,
+		Settings:      settings.NewStore(ix.DB()),
+		Prefs:         prefs.NewStore(ix.DB()),
+		LoginLimiter:  auth.NewLimiter(auth.LimiterOptions{Limit: loginLimit, Window: time.Minute, Now: clock.Now}),
+		VerifyLimiter: auth.NewLimiter(auth.LimiterOptions{Limit: 30, Window: time.Minute, Now: clock.Now}),
 	})
-	return &testEnv{handler: handler, ix: ix, svc: svc, notes: noteSvc, hub: hub, logs: logs, clock: clock}
+	return &testEnv{
+		handler: handler, ix: ix, svc: svc, notes: noteSvc,
+		attachments: attachmentSvc, boards: boardSvc, todos: todoSvc, trash: trashSvc, scanner: scanner, vault: v,
+		hub: hub, logs: logs, clock: clock,
+	}
 }
 
 type testClient struct {
@@ -210,6 +251,62 @@ func TestSetupSignsInAndProtectsRoutes(t *testing.T) {
 	}
 }
 
+func TestSetupCanIssueFirstDeviceTokenForHeadlessUse(t *testing.T) {
+	env := newTestEnv(t, 5)
+	rec := env.anon().do(http.MethodPost, "/api/v1/auth/setup",
+		`{"password":"`+testPassword+`","instance_name":"home","device_name":"headless-box"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body authResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.DeviceToken == nil || body.DeviceToken.Token == "" {
+		t.Fatalf("setup response device_token = %+v, want token", body.DeviceToken)
+	}
+	if body.DeviceToken.Name != "headless-box" {
+		t.Errorf("device token name = %q, want headless-box", body.DeviceToken.Name)
+	}
+
+	bearer := env.anon()
+	me := bearer.doRaw(http.MethodGet, "/api/v1/auth/me", "", map[string]string{
+		"Authorization": "Bearer " + body.DeviceToken.Token,
+	})
+	if me.Code != http.StatusOK {
+		t.Fatalf("bearer me = %d, body = %s", me.Code, me.Body.String())
+	}
+	var meBody authResponse
+	if err := json.Unmarshal(me.Body.Bytes(), &meBody); err != nil {
+		t.Fatal(err)
+	}
+	if meBody.Auth != "token" || meBody.Token == nil || meBody.Token.Name != "headless-box" {
+		t.Errorf("me = %+v", meBody)
+	}
+
+	if strings.Contains(env.logs.String(), body.DeviceToken.Token) {
+		t.Error("setup device token leaked into server logs")
+	}
+}
+
+func TestSetupRejectsLongDeviceNameBeforeCreatingOwner(t *testing.T) {
+	env := newTestEnv(t, 5)
+	longName := strings.Repeat("x", 101)
+	rec := env.anon().do(http.MethodPost, "/api/v1/auth/setup",
+		`{"password":"`+testPassword+`","device_name":"`+longName+`"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("setup status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "invalid_token_name") {
+		t.Errorf("body = %s, want invalid_token_name", rec.Body.String())
+	}
+
+	status := env.anon().do(http.MethodGet, "/api/v1/auth/status", "")
+	if status.Code != http.StatusOK || !strings.Contains(status.Body.String(), `"setup_required":true`) {
+		t.Errorf("setup should still be required: %d %s", status.Code, status.Body.String())
+	}
+}
+
 func TestLoginLogoutAndUniformErrors(t *testing.T) {
 	env := newTestEnv(t, 5)
 	setup := env.anon()
@@ -249,6 +346,8 @@ func TestProtectedRoutesRequireAuth(t *testing.T) {
 		{http.MethodPost, "/api/v1/auth/password"},
 		{http.MethodGet, "/api/v1/tokens"},
 		{http.MethodPost, "/api/v1/tokens"},
+		{http.MethodGet, "/api/v1/prefs"},
+		{http.MethodPatch, "/api/v1/prefs"},
 		{http.MethodDelete, "/api/v1/tokens/01ARZ3NDEKTSV4RRFFQ69G5FAV"},
 		{http.MethodGet, "/api/v1/meta"},
 		{http.MethodGet, "/api/v1/notes"},
@@ -256,7 +355,20 @@ func TestProtectedRoutesRequireAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/notes/01ARZ3NDEKTSV4RRFFQ69G5FAV"},
 		{http.MethodGet, "/api/v1/notes/by-path?path=a.md"},
 		{http.MethodGet, "/api/v1/tree"},
+		{http.MethodGet, "/api/v1/dirs/projects"},
+		{http.MethodDelete, "/api/v1/dirs/projects"},
+		{http.MethodGet, "/api/v1/trash"},
+		{http.MethodPost, "/api/v1/trash/entry/restore"},
+		{http.MethodDelete, "/api/v1/trash/entry"},
 		{http.MethodGet, "/api/v1/files/a.png"},
+		{http.MethodGet, "/api/v1/attachments/attachments/a.png"},
+		{http.MethodDelete, "/api/v1/attachments/attachments/a.png"},
+		{http.MethodGet, "/api/v1/whiteboards"},
+		{http.MethodPost, "/api/v1/whiteboards"},
+		{http.MethodPost, "/api/v1/whiteboards/move"},
+		{http.MethodGet, "/api/v1/whiteboards/whiteboards/diagram.excalidraw"},
+		{http.MethodPut, "/api/v1/whiteboards/whiteboards/diagram.excalidraw"},
+		{http.MethodDelete, "/api/v1/whiteboards/whiteboards/diagram.excalidraw"},
 		{http.MethodGet, "/api/v1/search?q=hello"},
 		{http.MethodGet, "/api/v1/events"},
 		{http.MethodGet, "/api/v1/openapi.json"},
@@ -348,6 +460,64 @@ func TestLoginRateLimitTrips(t *testing.T) {
 	env.clock.Advance(time.Minute + time.Second)
 	if rec := env.anon().login(t, "wrong password"); rec.Code != http.StatusUnauthorized {
 		t.Errorf("attempt after backoff = %d, want 401", rec.Code)
+	}
+}
+
+func TestBearerVerifyLimitCountsFailedVerificationsOnly(t *testing.T) {
+	env := newTestEnv(t, 5)
+	owner := env.anon()
+	owner.setup(t)
+
+	rec := owner.do(http.MethodPost, "/api/v1/tokens", `{"name":"cli"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create token = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var issued struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil {
+		t.Fatal(err)
+	}
+
+	// A valid token is not charged to the verification limiter, so a burst well
+	// above 30 requests/min succeeds.
+	bearer := env.anon()
+	for i := 0; i < 40; i++ {
+		rec := bearer.doRaw(http.MethodGet, "/api/v1/index/status", "", map[string]string{
+			"Authorization": "Bearer " + issued.Token,
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("valid bearer request %d = %d, want 200", i+1, rec.Code)
+		}
+	}
+
+	// Invalid tokens are throttled: 30 failures get 401, the next gets 429.
+	bad := env.anon()
+	badHeaders := map[string]string{"Authorization": "Bearer " + issued.Token + "-tampered"}
+	for i := 0; i < 30; i++ {
+		rec := bad.doRaw(http.MethodGet, "/api/v1/index/status", "", badHeaders)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("invalid bearer attempt %d = %d, want 401", i+1, rec.Code)
+		}
+	}
+	rec = bad.doRaw(http.MethodGet, "/api/v1/index/status", "", badHeaders)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("31st invalid bearer attempt = %d, want 429", rec.Code)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Error("429 response has no Retry-After header")
+	}
+
+	// The brute-force block on the IP does not lock out a valid token.
+	if rec := bearer.doRaw(http.MethodGet, "/api/v1/index/status", "", map[string]string{
+		"Authorization": "Bearer " + issued.Token,
+	}); rec.Code != http.StatusOK {
+		t.Errorf("valid bearer during failed-attempt block = %d, want 200", rec.Code)
+	}
+
+	env.clock.Advance(time.Minute + time.Second)
+	if rec := bad.doRaw(http.MethodGet, "/api/v1/index/status", "", badHeaders); rec.Code != http.StatusUnauthorized {
+		t.Errorf("invalid bearer after backoff = %d, want 401", rec.Code)
 	}
 }
 

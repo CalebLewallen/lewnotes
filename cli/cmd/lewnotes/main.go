@@ -1,13 +1,11 @@
 // Command lewnotes is the human and agent interface to a lewnotes server.
-//
-// The TUI lives behind `lewnotes tui` so that CLI and TUI share one config,
-// one credential, and one HTTP client.
 package main
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -35,7 +33,7 @@ type ambiguousError struct {
 }
 
 func (e *ambiguousError) Error() string {
-	return fmt.Sprintf("%q matches more than one note: %s", e.Ref, strings.Join(e.Candidates, ", "))
+	return fmt.Sprintf("%q matches more than one item: %s", e.Ref, strings.Join(e.Candidates, ", "))
 }
 
 type globalOptions struct {
@@ -94,6 +92,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	path, cmd := resolveCommand(rest)
 	if opts.help {
+		if opts.json {
+			return runHelp(a, rest)
+		}
 		printHelp(stdout, path, cmd)
 		return 0
 	}
@@ -112,13 +113,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 	commandArgs := rest[len(path):]
 	switch strings.Join(path, " ") {
 	case "version":
-		return runVersion(a)
+		return runVersion(a, commandArgs)
+	case "setup":
+		return runSetup(a, commandArgs)
 	case "login":
 		return runLogin(a, commandArgs)
 	case "logout":
 		return runLogout(a, commandArgs)
 	case "whoami":
-		return runWhoami(a)
+		return runWhoami(a, commandArgs)
+	case "token list":
+		return runTokenList(a, commandArgs)
+	case "token create":
+		return runTokenCreate(a, commandArgs)
+	case "token revoke":
+		return runTokenRevoke(a, commandArgs)
 	case "config get":
 		return runConfigGet(a, commandArgs)
 	case "config set":
@@ -141,6 +150,42 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runNoteLinks(a, commandArgs)
 	case "note backlinks":
 		return runNoteBacklinks(a, commandArgs)
+	case "attach":
+		return runAttach(a, commandArgs)
+	case "attach list":
+		return runAttachList(a, commandArgs)
+	case "attach rm":
+		return runAttachRemove(a, commandArgs)
+	case "board list":
+		return runBoardList(a, commandArgs)
+	case "board new":
+		return runBoardNew(a, commandArgs)
+	case "board show":
+		return runBoardShow(a, commandArgs)
+	case "board info":
+		return runBoardInfo(a, commandArgs)
+	case "board replace":
+		return runBoardReplace(a, commandArgs)
+	case "board mv":
+		return runBoardMove(a, commandArgs)
+	case "board rm":
+		return runBoardRemove(a, commandArgs)
+	case "project list":
+		return runProjectList(a, commandArgs)
+	case "todo list":
+		return runTodoList(a, commandArgs)
+	case "todo add":
+		return runTodoAdd(a, commandArgs)
+	case "todo done":
+		return runTodoDone(a, commandArgs, true)
+	case "todo undone":
+		return runTodoDone(a, commandArgs, false)
+	case "todo edit":
+		return runTodoEdit(a, commandArgs)
+	case "todo projects":
+		return runTodoProjects(a, commandArgs, false)
+	case "todo contexts":
+		return runTodoProjects(a, commandArgs, true)
 	case "search":
 		return runSearch(a, commandArgs)
 	case "index status":
@@ -148,7 +193,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "index rescan":
 		return runIndexRescan(a, commandArgs)
 	case "skills print":
-		return runSkillsPrint(a)
+		return runSkillsPrint(a, commandArgs)
 	case "skills install":
 		return runSkillsInstall(a, commandArgs)
 	case "completion":
@@ -385,13 +430,28 @@ func writeCatalogue(w io.Writer, data any) {
 	_ = encoder.Encode(envelope{OK: true, Data: data, Warnings: []string{}})
 }
 
-func runVersion(a *app) int {
+func runVersion(a *app, args []string) int {
+	rest, err := parseCommandFlags(flag.NewFlagSet("version", flag.ContinueOnError), args)
+	if err != nil {
+		return a.out.fail(err)
+	}
+	if len(rest) != 0 {
+		return a.out.fail(&usageError{message: "version takes no arguments"})
+	}
 	data := map[string]string{"version": version, "os": runtime.GOOS, "arch": runtime.GOARCH}
 	return a.out.ok(data, func() { fmt.Fprintln(a.out.out, version) })
 }
 
 func runHelp(a *app, args []string) int {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			return a.out.fail(&usageError{message: fmt.Sprintf("unknown flag %s", arg)})
+		}
+	}
 	path, cmd := resolveCommand(args)
+	if len(path) != len(args) {
+		return a.out.fail(&usageError{message: fmt.Sprintf("unknown command %q", args[len(path)])})
+	}
 	if a.out.json {
 		if cmd == nil {
 			writeCatalogue(a.out.out, Catalogue{

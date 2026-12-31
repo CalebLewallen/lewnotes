@@ -262,6 +262,47 @@ func TestUnknownAPIRouteAfterAuthIsProblemJSON(t *testing.T) {
 	}
 }
 
+func TestEventStreamUnblocksOnHubClose(t *testing.T) {
+	env := newTestEnv(t, 10)
+	client := env.anon()
+	client.setup(t)
+
+	srv := httptest.NewUnstartedServer(env.handler)
+	srv.Start()
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(client.session)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	reader := bufio.NewReader(resp.Body)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read SSE: %v", err)
+		}
+		if strings.Contains(line, "connected") {
+			break
+		}
+	}
+
+	env.hub.Close()
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShutdown()
+	if err := srv.Config.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+}
+
 func TestEventsReplayOverHTTP(t *testing.T) {
 	env := newTestEnv(t, 10)
 	client := env.anon()

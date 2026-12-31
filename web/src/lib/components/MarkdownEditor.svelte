@@ -13,12 +13,15 @@
   import { tags } from '@lezer/highlight';
   import { onMount } from 'svelte';
 
+  import { insertMarkdownAt } from '#lib/editor/insert';
   import {
     codeBlockEscape,
     isClosingFenceAtEnd,
     liveMarkdown,
     type WikilinkClick
   } from '#lib/editor/live-markdown';
+  import { wikilinkCompletionOptions, wikilinkInsertion } from '#lib/editor/wikilink-completion';
+  import type { LinkTarget } from '#lib/vault-tree';
 
   interface Props {
     value: string;
@@ -26,9 +29,11 @@
     onsave?: () => void;
     onwikilink?: (link: WikilinkClick) => void;
     onlink?: (href: string) => void;
+    onupload?: (file: File) => Promise<string | null>;
     readonly?: boolean;
     label?: string;
-    getLinkTargets?: () => string[];
+    getLinkTargets?: () => LinkTarget[];
+    resolveBoard?: (target: string) => string | null;
   }
 
   let {
@@ -37,13 +42,16 @@
     onsave,
     onwikilink,
     onlink,
+    onupload,
     readonly = false,
     label = 'Markdown body',
-    getLinkTargets
+    getLinkTargets,
+    resolveBoard
   }: Props = $props();
 
   let host = $state<HTMLDivElement>();
   let view = $state.raw<EditorView>();
+  let draggingFile = $state(false);
   let applying = false;
 
   const readOnly = new Compartment();
@@ -106,24 +114,24 @@
   ];
 
   const highlightStyle = HighlightStyle.define([
-    { tag: [tags.keyword, tags.modifier], color: 'oklch(0.78 0.12 310)' },
-    { tag: [tags.string, tags.special(tags.string)], color: 'oklch(0.8 0.1 150)' },
-    { tag: [tags.number, tags.bool, tags.null], color: 'oklch(0.82 0.1 80)' },
+    { tag: [tags.keyword, tags.modifier], color: 'var(--syntax-keyword)' },
+    { tag: [tags.string, tags.special(tags.string)], color: 'var(--syntax-string)' },
+    { tag: [tags.number, tags.bool, tags.null], color: 'var(--syntax-number)' },
     {
       tag: [tags.comment, tags.lineComment, tags.blockComment],
-      color: 'oklch(0.6 0.02 285)',
+      color: 'var(--syntax-comment)',
       fontStyle: 'italic'
     },
     {
       tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
-      color: 'oklch(0.8 0.1 235)'
+      color: 'var(--syntax-function)'
     },
-    { tag: [tags.typeName, tags.className, tags.namespace], color: 'oklch(0.8 0.09 190)' },
-    { tag: [tags.propertyName, tags.attributeName, tags.tagName], color: 'oklch(0.8 0.08 100)' },
-    { tag: [tags.operator, tags.punctuation], color: 'oklch(0.7 0.02 285)' },
-    { tag: [tags.regexp, tags.escape], color: 'oklch(0.82 0.1 80)' },
-    { tag: tags.meta, color: 'oklch(0.72 0.05 300)' },
-    { tag: tags.invalid, color: 'oklch(0.72 0.15 25)' }
+    { tag: [tags.typeName, tags.className, tags.namespace], color: 'var(--syntax-type)' },
+    { tag: [tags.propertyName, tags.attributeName, tags.tagName], color: 'var(--syntax-property)' },
+    { tag: [tags.operator, tags.punctuation], color: 'var(--syntax-operator)' },
+    { tag: [tags.regexp, tags.escape], color: 'var(--syntax-number)' },
+    { tag: tags.meta, color: 'var(--syntax-meta)' },
+    { tag: tags.invalid, color: 'var(--syntax-invalid)' }
   ]);
 
   function insideCode(state: EditorState, pos: number): boolean {
@@ -179,6 +187,41 @@
     editor.focus();
   }
 
+  function isFileDrag(event: DragEvent): boolean {
+    const types = event.dataTransfer?.types;
+    return !!types && Array.from(types).includes('Files');
+  }
+
+  function clipboardFiles(event: ClipboardEvent): File[] {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length) return files;
+    return Array.from(event.clipboardData?.items ?? [])
+      .filter((item) => item.kind === 'file')
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+  }
+
+  async function uploadFiles(files: File[], pos: number): Promise<void> {
+    if (!onupload || readonly || !files.length) return;
+    let at = pos;
+    for (const file of files) {
+      const markdown = await onupload(file);
+      if (!markdown) continue;
+      const editor = view;
+      if (!editor) return;
+      const doc = editor.state.doc.toString();
+      at = clamp(at, 0, doc.length);
+      const inserted = insertMarkdownAt(doc, at, markdown);
+      editor.dispatch({
+        changes: { from: 0, to: doc.length, insert: inserted.value },
+        selection: { anchor: inserted.pos },
+        scrollIntoView: true
+      });
+      at = inserted.pos;
+    }
+    view?.focus();
+  }
+
   function wikilinkCompletions(context: CompletionContext): CompletionResult | null {
     const before = context.state.sliceDoc(Math.max(0, context.pos - 400), context.pos);
     const match = /(!?)\[\[([^\]\n]*)$/.exec(before);
@@ -187,30 +230,28 @@
 
     const query = match[2];
     const from = context.pos - query.length;
-    const targets = [...new Set(getLinkTargets?.() ?? [])].sort((a, b) => a.localeCompare(b));
-    if (!targets.length) return null;
+    const options = wikilinkCompletionOptions(getLinkTargets?.() ?? []);
+    if (!options.length) return null;
 
     return {
       from,
-      options: targets.map((path) => {
-        const label = path.replace(/\.md$/i, '');
-        const slash = label.lastIndexOf('/');
-        return {
-          label,
-          detail: slash >= 0 ? label.slice(0, slash) : undefined,
-          apply: (targetView, _completion, applyFrom, applyTo) => {
-            const after = targetView.state.doc.sliceString(
-              applyTo,
-              Math.min(applyTo + 2, targetView.state.doc.length)
-            );
-            const suffix = after.startsWith(']]') ? '' : ']]';
-            targetView.dispatch({
-              changes: { from: applyFrom, to: applyTo, insert: label + suffix },
-              selection: { anchor: applyFrom + label.length }
-            });
-          }
-        };
-      }),
+      options: options.map((option) => ({
+        label: option.label,
+        type: option.type,
+        detail: option.detail,
+        apply: (targetView, _completion, applyFrom, applyTo) => {
+          const insertion = wikilinkInsertion(
+            targetView.state.doc.toString(),
+            applyFrom,
+            applyTo,
+            option.label
+          );
+          targetView.dispatch({
+            changes: { from: insertion.from, to: insertion.to, insert: insertion.insert },
+            selection: { anchor: insertion.anchor }
+          });
+        }
+      })),
       validFor: /^[^\]\n]*$/
     };
   }
@@ -256,12 +297,53 @@
           placeholder('Start writing…'),
           EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'true' }),
           readOnly.of(EditorState.readOnly.of(readonly)),
-          liveMarkdown(),
+          liveMarkdown({ resolveBoard }),
           editorTheme,
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !applying) onchange?.(update.state.doc.toString());
           }),
           EditorView.domEventHandlers({
+            paste(event, editor) {
+              const files = clipboardFiles(event);
+              if (!files.length || !onupload || readonly) return false;
+              event.preventDefault();
+              void uploadFiles(files, editor.state.selection.main.head);
+              return true;
+            },
+            dragenter(event) {
+              if (!isFileDrag(event)) return false;
+              event.preventDefault();
+              if (onupload && !readonly) draggingFile = true;
+              return true;
+            },
+            dragover(event) {
+              if (!isFileDrag(event)) return false;
+              event.preventDefault();
+              if (onupload && !readonly) {
+                if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+                draggingFile = true;
+              }
+              return true;
+            },
+            dragleave(event, editor) {
+              const related = event.relatedTarget as Node | null;
+              if (related && editor.contentDOM.contains(related)) return false;
+              draggingFile = false;
+              return false;
+            },
+            drop(event, editor) {
+              if (!isFileDrag(event)) return false;
+              event.preventDefault();
+              draggingFile = false;
+              if (!onupload || readonly) return true;
+              const files = Array.from(event.dataTransfer?.files ?? []);
+              if (!files.length) return true;
+              const pos =
+                editor.posAtCoords({ x: event.clientX, y: event.clientY }) ??
+                editor.state.selection.main.head;
+              void uploadFiles(files, pos);
+              return true;
+            },
             click(event, editor) {
               if (!(event.metaKey || event.ctrlKey)) return false;
               // Cmd/Ctrl-click follows links; a plain click always edits.
@@ -371,22 +453,22 @@
       },
       '.cm-content': {
         padding: '0',
-        caretColor: 'oklch(0.92 0.004 285)'
+        caretColor: 'var(--caret-color)'
       },
       '.cm-line': { padding: '0' },
       '&.cm-focused': { outline: 'none' },
       '.cm-cursor, .cm-dropCursor': {
-        borderLeftColor: 'oklch(0.92 0.004 285)'
+        borderLeftColor: 'var(--caret-color)'
       },
       '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': {
-        backgroundColor: 'oklch(0.45 0.08 245 / 0.35)'
+        backgroundColor: 'var(--selection-soft)'
       },
-      '.cm-placeholder': { color: 'oklch(0.5 0.01 285)' },
+      '.cm-placeholder': { color: 'var(--placeholder-text)' },
       '.cm-tooltip-autocomplete': {
-        backgroundColor: 'oklch(0.2 0.007 285)',
+        backgroundColor: 'var(--tooltip-bg)',
         border: '1px solid var(--color-border-subtle)',
         borderRadius: '0.5rem',
-        boxShadow: '0 12px 30px rgb(0 0 0 / 0.35)',
+        boxShadow: 'var(--tooltip-shadow)',
         overflow: 'hidden'
       },
       '.cm-tooltip-autocomplete > ul': {
@@ -395,21 +477,41 @@
       },
       '.cm-tooltip-autocomplete > ul > li': { padding: '0.35rem 0.6rem' },
       '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
-        backgroundColor: 'oklch(0.3 0.03 245)',
-        color: 'oklch(0.97 0.004 285)'
+        backgroundColor: 'var(--tooltip-selected-bg)',
+        color: 'var(--tooltip-selected-fg)'
+      },
+      '.cm-completionIcon': {
+        width: 'auto',
+        paddingRight: '0.5rem',
+        opacity: '1',
+        fontSize: '0.68rem',
+        fontWeight: '700',
+        letterSpacing: '0.05em',
+        textTransform: 'uppercase'
+      },
+      '.cm-completionIcon-note:after': {
+        content: "'N'",
+        color: 'var(--link)'
+      },
+      '.cm-completionIcon-whiteboard:after': {
+        content: "'W'",
+        color: 'var(--completion-board)'
+      },
+      '.cm-completionIcon-attachment:after': {
+        content: "'A'",
+        color: 'var(--completion-attachment)'
       },
       '.cm-completionDetail': {
-        color: 'oklch(0.62 0.01 285)',
+        color: 'var(--faint-text)',
         fontStyle: 'normal',
         marginLeft: '0.5rem'
       },
       '.cm-completionMatchedText': {
         textDecoration: 'none',
-        color: 'oklch(0.82 0.1 235)'
+        color: 'var(--link-hover)'
       }
-    },
-    { dark: true }
+    }
   );
 </script>
 
-<div class="markdown-editor" bind:this={host}></div>
+<div class="markdown-editor" class:dragging-file={draggingFile} bind:this={host}></div>

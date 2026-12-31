@@ -49,6 +49,42 @@
           "type": "string",
           "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
         }
+      },
+      "WhiteboardIfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Current whiteboard ETag. Missing yields 428, stale yields 412."
+      },
+      "DirectoryIfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Current directory snapshot ETag. Missing yields 428, stale yields 412."
+      },
+      "AttachmentIfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Current attachment ETag. Missing yields 428, stale yields 412."
+      },
+      "TrashIfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Current trash item ETag. Missing yields 428, stale yields 412."
       }
     },
     "schemas": {
@@ -258,6 +294,513 @@
             }
           },
           "type": {
+            "type": "string",
+            "enum": [
+              "note",
+              "todo",
+              "attachment",
+              "whiteboard"
+            ]
+          },
+          "line": {
+            "type": "integer",
+            "description": "1-based file line for todo hits"
+          },
+          "line_hash": {
+            "type": "string",
+            "description": "Line content hash for todo hits"
+          },
+          "raw": {
+            "type": "string",
+            "description": "Raw todo.txt line for todo hits"
+          },
+          "fields": {
+            "$ref": "#/components/schemas/TodoFields"
+          }
+        }
+      },
+      "TodoFields": {
+        "type": "object",
+        "description": "Parsed todo.txt fields",
+        "properties": {
+          "completed": {
+            "type": "boolean"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "creation_date": {
+            "type": "string"
+          },
+          "completion_date": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "contexts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "due": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ProjectLink": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "resolved",
+              "unresolved"
+            ]
+          }
+        }
+      },
+      "NoteLink": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "resolved",
+              "unresolved"
+            ]
+          }
+        }
+      },
+      "TodoLinks": {
+        "type": "object",
+        "description": "Resolved project and description-note relationships for a todo line",
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectLink"
+            }
+          },
+          "note": {
+            "$ref": "#/components/schemas/NoteLink"
+          }
+        }
+      },
+      "ProjectSummary": {
+        "type": "object",
+        "description": "A note whose frontmatter has project: <key>",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "open": {
+            "type": "integer"
+          },
+          "done": {
+            "type": "integer"
+          }
+        }
+      },
+      "Attachment": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "mime": {
+            "type": "string"
+          }
+        }
+      },
+      "AttachmentSummary": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "orphaned": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AttachmentList": {
+        "type": "object",
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentSummary"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "AttachmentInfo": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "etag": {
+            "type": "string"
+          }
+        }
+      },
+      "AttachmentDeleteResult": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "trash_path": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TodoItem": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "line_hash": {
+            "type": "string"
+          },
+          "raw": {
+            "type": "string"
+          },
+          "fields": {
+            "$ref": "#/components/schemas/TodoFields"
+          },
+          "links": {
+            "$ref": "#/components/schemas/TodoLinks"
+          }
+        }
+      },
+      "TodoList": {
+        "type": "object",
+        "properties": {
+          "todos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TodoItem"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "TodoResult": {
+        "type": "object",
+        "properties": {
+          "todo": {
+            "$ref": "#/components/schemas/TodoItem"
+          },
+          "etag": {
+            "type": "string"
+          }
+        }
+      },
+      "TodoCount": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "note": {
+            "$ref": "#/components/schemas/NoteLink"
+          }
+        }
+      },
+      "TodoMoveResult": {
+        "type": "object",
+        "properties": {
+          "moved": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "todo": {
+            "$ref": "#/components/schemas/TodoItem"
+          },
+          "etag": {
+            "type": "string"
+          }
+        }
+      },
+      "WhiteboardSummary": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "etag": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "element_count": {
+            "type": "integer"
+          },
+          "has_files": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WhiteboardList": {
+        "type": "object",
+        "properties": {
+          "whiteboards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhiteboardSummary"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "WhiteboardMoveResult": {
+        "type": "object",
+        "properties": {
+          "moved": {
+            "type": "boolean"
+          },
+          "whiteboard": {
+            "$ref": "#/components/schemas/WhiteboardSummary"
+          },
+          "links_rewritten": {
+            "type": "integer"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "WhiteboardDeleteResult": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "trash_path": {
+            "type": "string"
+          }
+        }
+      },
+      "DirInfo": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "etag": {
+            "type": "string"
+          }
+        }
+      },
+      "DirDeleteResult": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "trash_path": {
+            "type": "string"
+          },
+          "notes_deleted": {
+            "type": "integer"
+          },
+          "whiteboards_deleted": {
+            "type": "integer"
+          },
+          "attachments_deleted": {
+            "type": "integer"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TrashItem": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "trash_path": {
+            "type": "string"
+          },
+          "original_path": {
+            "type": "string"
+          },
+          "deleted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "note",
+              "whiteboard",
+              "folder",
+              "file"
+            ]
+          },
+          "size": {
+            "type": "integer"
+          },
+          "is_dir": {
+            "type": "boolean"
+          },
+          "etag": {
+            "type": "string"
+          }
+        }
+      },
+      "TrashList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrashItem"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "TrashRestoreResult": {
+        "type": "object",
+        "properties": {
+          "restored": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "trash_path": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TrashPurgeResult": {
+        "type": "object",
+        "properties": {
+          "purged": {
+            "type": "boolean"
+          },
+          "trash_path": {
             "type": "string"
           }
         }
@@ -377,6 +920,10 @@
                   },
                   "instance_name": {
                     "type": "string"
+                  },
+                  "device_name": {
+                    "type": "string",
+                    "description": "Optional device name. When set, the response also includes a one-time device token usable without a browser."
                   }
                 }
               }
@@ -385,7 +932,7 @@
         },
         "responses": {
           "201": {
-            "description": "Owner created and signed in"
+            "description": "Owner created and signed in; device_token is present when device_name was requested"
           },
           "409": {
             "$ref": "#/components/responses/Problem"
@@ -963,6 +1510,86 @@
         }
       }
     },
+    "/api/v1/dirs/{path}": {
+      "get": {
+        "operationId": "getDirInfo",
+        "summary": "Get a directory snapshot ETag for conditional deletes",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Vault-relative directory path; may contain slashes."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Directory snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDir",
+        "summary": "Soft-delete a directory into .lewnotes/trash",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Vault-relative directory path; may contain slashes."
+          },
+          {
+            "$ref": "#/components/parameters/DirectoryIfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted directory and trashed item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirDeleteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/api/v1/tree": {
       "get": {
         "operationId": "tree",
@@ -1019,10 +1646,846 @@
         }
       }
     },
+    "/api/v1/attachments": {
+      "get": {
+        "operationId": "listAttachments",
+        "summary": "List uploaded attachments",
+        "parameters": [
+          {
+            "name": "orphaned",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Only orphaned files (true) or non-orphaned files (false)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attachment metadata list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "operationId": "uploadAttachment",
+        "summary": "Upload an attachment",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "folder": {
+                    "type": "string",
+                    "description": "Optional folder under the configured attachments folder."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Uploaded attachment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/attachments/{path}": {
+      "get": {
+        "operationId": "getAttachment",
+        "summary": "Get attachment path and current ETag",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Vault-relative attachment path; may contain slashes."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attachment snapshot metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAttachment",
+        "summary": "Soft-delete an attachment into .lewnotes/trash",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Vault-relative attachment path; may contain slashes."
+          },
+          {
+            "$ref": "#/components/parameters/AttachmentIfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trash location",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentDeleteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/whiteboards": {
+      "get": {
+        "operationId": "listWhiteboards",
+        "summary": "List indexed Excalidraw whiteboards",
+        "responses": {
+          "200": {
+            "description": "Whiteboard metadata list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhiteboardList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createWhiteboard",
+        "summary": "Create an empty whiteboard scene",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Vault-relative path; .excalidraw is appended when omitted."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created whiteboard",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhiteboardSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/whiteboards/move": {
+      "post": {
+        "operationId": "moveWhiteboard",
+        "summary": "Rename or move a whiteboard and rewrite inbound wikilinks",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "new_path"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Current vault-relative .excalidraw path."
+                  },
+                  "new_path": {
+                    "type": "string",
+                    "description": "Destination vault-relative path; .excalidraw is appended when omitted."
+                  },
+                  "rewrite_links": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Moved whiteboard and rewrite count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhiteboardMoveResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/whiteboards/{path}": {
+      "get": {
+        "operationId": "getWhiteboard",
+        "summary": "Fetch the raw Excalidraw scene JSON",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Vault-relative .excalidraw path; may contain slashes."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Raw Excalidraw scene JSON (ETag header set)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateWhiteboard",
+        "summary": "Replace a whiteboard scene with If-Match",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Vault-relative .excalidraw path; may contain slashes."
+          },
+          {
+            "$ref": "#/components/parameters/WhiteboardIfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Raw Excalidraw scene; type must be excalidraw and elements must be an array."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated scene JSON (ETag header set)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWhiteboard",
+        "summary": "Soft-delete a whiteboard into .lewnotes/trash",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Vault-relative .excalidraw path; may contain slashes."
+          },
+          {
+            "$ref": "#/components/parameters/WhiteboardIfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trash location",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhiteboardDeleteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/todos": {
+      "get": {
+        "operationId": "listTodos",
+        "summary": "List todo.txt lines",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "done",
+                "all"
+              ]
+            },
+            "description": "Defaults to open."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "context",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "due_before",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching todo lines",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodoList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "post": {
+        "operationId": "addTodo",
+        "summary": "Append or insert a todo line",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file",
+                  "text"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "above": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Added todo line",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodoResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchTodo",
+        "summary": "Edit one todo line in place",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file",
+                  "line"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "line_hash": {
+                    "type": "string"
+                  },
+                  "set": {
+                    "type": "object",
+                    "properties": {
+                      "completed": {
+                        "type": "boolean"
+                      },
+                      "priority": {
+                        "type": "string"
+                      },
+                      "due": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "note": {
+                        "type": "string",
+                        "description": "Note id or vault-relative path for the task's long-form description; empty clears"
+                      }
+                    }
+                  },
+                  "add_projects": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "rm_projects": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "add_contexts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "rm_contexts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated todo line",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodoResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/todos/move": {
+      "post": {
+        "operationId": "moveTodo",
+        "summary": "Move one todo line to another todo file",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file",
+                  "line",
+                  "to_file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "line_hash": {
+                    "type": "string"
+                  },
+                  "to_file": {
+                    "type": "string"
+                  },
+                  "to_etag": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Moved todo line",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodoMoveResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "operationId": "listProjects",
+        "summary": "List project notes with open and done todo counts",
+        "responses": {
+          "200": {
+            "description": "Project notes (any note with frontmatter project: <key>)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "projects": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/todos/projects": {
+      "get": {
+        "operationId": "todoProjects",
+        "summary": "List distinct todo projects with counts",
+        "responses": {
+          "200": {
+            "description": "Distinct projects",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "projects": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TodoCount"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/todos/contexts": {
+      "get": {
+        "operationId": "todoContexts",
+        "summary": "List distinct todo contexts with counts",
+        "responses": {
+          "200": {
+            "description": "Distinct contexts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "contexts": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TodoCount"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/api/v1/search": {
       "get": {
         "operationId": "search",
-        "summary": "Search notes with the shared query grammar",
+        "summary": "Search notes, todos, or whiteboards with the shared query grammar",
         "parameters": [
           {
             "name": "q",
@@ -1030,7 +2493,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Free text plus tag:, path:, is:unresolved|ambiguous, has:embed, and -negation."
+            "description": "Free text plus tag:, path:, is:unresolved|ambiguous, has:embed, todo:open|done|overdue, project:, context:, and -negation. Queries with todo:, project:, or context: return typed todo rows instead of notes. Free text and path: also match indexed whiteboard paths unless a note-only filter (tag:, is:, has:) is present."
           },
           {
             "name": "limit",
@@ -1050,7 +2513,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Ranked hits with <mark> snippets",
+            "description": "Ranked hits with <mark> snippets; free-text and path: searches also return whiteboard hits with type \"whiteboard\" and a highlighted path snippet; todo filters return hits with type \"todo\" plus line, line_hash, raw, and parsed fields",
             "content": {
               "application/json": {
                 "schema": {
@@ -1099,6 +2562,138 @@
         }
       }
     },
+    "/api/v1/trash": {
+      "get": {
+        "operationId": "listTrash",
+        "summary": "List soft-deleted items in .lewnotes/trash",
+        "responses": {
+          "200": {
+            "description": "Trash items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/trash/{name}/restore": {
+      "post": {
+        "operationId": "restoreTrash",
+        "summary": "Restore a trashed item back into the vault",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TrashIfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Optional destination path; defaults to the original path."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Restored into the vault",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashRestoreResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/trash/{name}": {
+      "delete": {
+        "operationId": "purgeTrash",
+        "summary": "Permanently delete a trashed item",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TrashIfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Purged from trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashPurgeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "operationId": "openapi",
@@ -1126,7 +2721,28 @@
       },
       "patch": {
         "operationId": "updateInstanceSettings",
-        "summary": "Set the public URL used in tokens and login links",
+        "summary": "Update the instance name or the public URL used in tokens and login links",
+        "requestBody": {
+          "required": true,
+          "description": "Provide at least one field. Omitted fields are left unchanged.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "public_url": {
+                    "type": "string"
+                  },
+                  "instance_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Saved"
@@ -1155,6 +2771,61 @@
             "$ref": "#/components/responses/Problem"
           },
           "502": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/prefs": {
+      "get": {
+        "operationId": "getPrefs",
+        "summary": "Per-user preferences",
+        "responses": {
+          "200": {
+            "description": "Preferences (theme defaults to system)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updatePrefs",
+        "summary": "Update per-user preferences",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "theme"
+                ],
+                "properties": {
+                  "theme": {
+                    "type": "string",
+                    "enum": [
+                      "system",
+                      "light",
+                      "dark",
+                      "solarized-light",
+                      "solarized-dark",
+                      "paper"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved preferences"
+          },
+          "400": {
             "$ref": "#/components/responses/Problem"
           },
           "401": {

@@ -35,12 +35,17 @@ type Stats struct {
 	Warnings []string
 }
 
+// PostScanFunc refreshes derived index data (attachments, todos) after the
+// note scan finishes. Returning an error marks the scan failed.
+type PostScanFunc func(ctx context.Context) error
+
 // Scanner keeps the SQLite index in step with the vault.
 type Scanner struct {
 	vault   *vault.Vault
 	index   *Index
 	logger  *slog.Logger
 	running atomic.Bool
+	hooks   []PostScanFunc
 }
 
 // NewScanner wires a vault to an index.
@@ -49,6 +54,14 @@ func NewScanner(v *vault.Vault, ix *Index, logger *slog.Logger) *Scanner {
 		logger = slog.Default()
 	}
 	return &Scanner{vault: v, index: ix, logger: logger}
+}
+
+// AddPostScan registers a derived-index sync that runs on every scan, including
+// incremental rescans and startup rebuilds.
+func (s *Scanner) AddPostScan(hook PostScanFunc) {
+	if hook != nil {
+		s.hooks = append(s.hooks, hook)
+	}
 }
 
 // Running reports whether a scan is in progress.
@@ -77,6 +90,14 @@ func (s *Scanner) Run(ctx context.Context, full bool) (Stats, error) {
 	}
 
 	err := s.scan(ctx, full, &stats)
+	if err == nil {
+		for _, hook := range s.hooks {
+			if hookErr := hook(ctx); hookErr != nil {
+				err = fmt.Errorf("post-scan sync: %w", hookErr)
+				break
+			}
+		}
+	}
 
 	finished := time.Now().UTC().Format(time.RFC3339)
 	if err != nil {

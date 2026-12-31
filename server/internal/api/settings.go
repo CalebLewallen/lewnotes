@@ -39,30 +39,60 @@ func handleGetSettings(opts Options) http.HandlerFunc {
 
 func handleUpdateSettings(opts Options) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if opts.Settings == nil {
-			writeProblem(w, r, http.StatusServiceUnavailable, "settings_unavailable", "Settings are not configured.")
-			return
-		}
 		var body struct {
-			PublicURL string `json:"public_url"`
+			PublicURL    *string `json:"public_url"`
+			InstanceName *string `json:"instance_name"`
 		}
-		if err := decodeSmallJSON(r, &body); err != nil {
-			writeProblem(w, r, http.StatusBadRequest, "invalid_body", `Request body must be JSON like {"public_url":"https://notes.example.com"}.`)
+		if err := decodeSmallJSON(r, &body); err != nil || (body.PublicURL == nil && body.InstanceName == nil) {
+			writeProblem(w, r, http.StatusBadRequest, "invalid_body", `Request body must be JSON like {"public_url":"https://notes.example.com"} or {"instance_name":"home"}.`)
 			return
 		}
-		origin, err := auth.ValidateServerURL(body.PublicURL)
-		if err != nil {
-			writeProblem(w, r, http.StatusBadRequest, "invalid_public_url", "Use an absolute http(s) origin such as https://notes.example.com.")
-			return
+
+		var origin string
+		if body.PublicURL != nil {
+			if opts.Settings == nil {
+				writeProblem(w, r, http.StatusServiceUnavailable, "settings_unavailable", "Settings are not configured.")
+				return
+			}
+			var err error
+			origin, err = auth.ValidateServerURL(*body.PublicURL)
+			if err != nil {
+				writeProblem(w, r, http.StatusBadRequest, "invalid_public_url", "Use an absolute http(s) origin such as https://notes.example.com.")
+				return
+			}
+			if opts.PublicURL != "" {
+				writeProblem(w, r, http.StatusConflict, "settings_from_config", "public_url is set by server.public_url in config.toml; change it there instead.")
+				return
+			}
 		}
-		if opts.PublicURL != "" {
-			writeProblem(w, r, http.StatusConflict, "settings_from_config", "public_url is set by server.public_url in config.toml; change it there instead.")
-			return
+
+		if body.InstanceName != nil {
+			if opts.Auth == nil {
+				writeProblem(w, r, http.StatusServiceUnavailable, "auth_unavailable", "Authentication is not configured.")
+				return
+			}
+			principal, ok := auth.FromContext(r.Context())
+			if !ok {
+				writeProblem(w, r, http.StatusUnauthorized, "unauthenticated", "Sign in or provide a valid device token.")
+				return
+			}
+			if _, err := opts.Auth.RenameInstance(r.Context(), principal.UserID, *body.InstanceName); err != nil {
+				if errors.Is(err, auth.ErrInvalidInstanceName) {
+					writeProblem(w, r, http.StatusBadRequest, "invalid_instance_name", err.Error())
+					return
+				}
+				opts.Logger.Error("rename instance", "error", err)
+				writeProblem(w, r, http.StatusInternalServerError, "settings_failed", "Could not save the setting.")
+				return
+			}
 		}
-		if err := opts.Settings.Set(r.Context(), settings.PublicURLKey, origin, time.Now()); err != nil {
-			opts.Logger.Error("save public URL", "error", err)
-			writeProblem(w, r, http.StatusInternalServerError, "settings_failed", "Could not save the setting.")
-			return
+
+		if body.PublicURL != nil {
+			if err := opts.Settings.Set(r.Context(), settings.PublicURLKey, origin, time.Now()); err != nil {
+				opts.Logger.Error("save public URL", "error", err)
+				writeProblem(w, r, http.StatusInternalServerError, "settings_failed", "Could not save the setting.")
+				return
+			}
 		}
 		writeJSON(w, http.StatusOK, buildSettingsResponse(r, opts))
 	}

@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "warnings": [],
+  "error": {
+    "code": "usage",
+    "message": "whiteboard reference is required"
+  }
+}

@@ -9,22 +9,34 @@ import (
 
 // Query is a parsed search expression.
 type Query struct {
-	Text     []string
-	NegText  []string
-	Tags     []string
-	NegTags  []string
-	Paths    []string
-	NegPaths []string
-	Is       []string
-	Has      []string
-	NegHas   []string
-	Raw      string
+	Text        []string
+	NegText     []string
+	Tags        []string
+	NegTags     []string
+	Paths       []string
+	NegPaths    []string
+	Is          []string
+	Has         []string
+	NegHas      []string
+	Todo        []string
+	NegTodo     []string
+	Projects    []string
+	NegProjects []string
+	Contexts    []string
+	NegContexts []string
+	Raw         string
+}
+
+// TodoMode reports whether the query should search todo rows instead of notes.
+func (q Query) TodoMode() bool {
+	return len(q.Todo)+len(q.NegTodo)+len(q.Projects)+len(q.NegProjects)+len(q.Contexts)+len(q.NegContexts) > 0
 }
 
 // Parse reads the grammar shared by the web palette, CLI, and agents:
 //
 //	term | "quoted phrase" | tag:v | path:prefix | is:unresolved|ambiguous
-//	| has:embed | -term | -tag:v
+//	| has:embed | todo:open|done|overdue | project:v | context:v
+//	| -term | -tag:v
 //
 // Unknown or unavailable filters are errors so agents never get silent
 // no-op filters.
@@ -85,8 +97,37 @@ func Parse(input string) (Query, error) {
 			default:
 				return Query{}, fmt.Errorf("has:%s: only embed is available in this build", value)
 			}
-		case "todo", "project", "context":
-			return Query{}, fmt.Errorf("%s: search arrives with the todos slice", key)
+		case "todo":
+			switch value {
+			case "open", "done", "overdue":
+			default:
+				return Query{}, fmt.Errorf("todo:%s: only open, done, and overdue are supported", value)
+			}
+			if neg {
+				q.NegTodo = append(q.NegTodo, value)
+			} else {
+				q.Todo = append(q.Todo, value)
+			}
+		case "project":
+			value = strings.TrimPrefix(value, "+")
+			if value == "" || strings.ContainsAny(value, " \t\n") {
+				return Query{}, fmt.Errorf("project: needs a token name")
+			}
+			if neg {
+				q.NegProjects = append(q.NegProjects, value)
+			} else {
+				q.Projects = append(q.Projects, value)
+			}
+		case "context":
+			value = strings.TrimPrefix(value, "@")
+			if value == "" || strings.ContainsAny(value, " \t\n") {
+				return Query{}, fmt.Errorf("context: needs a token name")
+			}
+			if neg {
+				q.NegContexts = append(q.NegContexts, value)
+			} else {
+				q.Contexts = append(q.Contexts, value)
+			}
 		default:
 			return Query{}, fmt.Errorf("unknown filter %q", key)
 		}
@@ -133,6 +174,24 @@ func (q Query) FTSMatch() string {
 		expr += " NOT " + ftsTerm(term)
 	}
 	return expr
+}
+
+// SubstringTerms returns free-text terms with phrase quoting removed so
+// non-FTS targets such as whiteboard paths can match them as substrings.
+func (q Query) SubstringTerms() (positive, negative []string) {
+	positive = make([]string, 0, len(q.Text))
+	for _, term := range q.Text {
+		if value := strings.TrimSpace(unquote(term)); value != "" {
+			positive = append(positive, value)
+		}
+	}
+	negative = make([]string, 0, len(q.NegText))
+	for _, term := range q.NegText {
+		if value := strings.TrimSpace(unquote(term)); value != "" {
+			negative = append(negative, value)
+		}
+	}
+	return positive, negative
 }
 
 func ftsTerm(term string) string {

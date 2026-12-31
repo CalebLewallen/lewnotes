@@ -1,4 +1,4 @@
-// Package client is the typed HTTP client shared by the lewnotes CLI and TUI.
+// Package client is the typed HTTP client used by the lewnotes CLI.
 //
 // It must never import server internals: the HTTP contract is the boundary.
 package client
@@ -176,12 +176,16 @@ type DeleteResult struct {
 
 // SearchHit is one ranked search result.
 type SearchHit struct {
-	ID      string   `json:"id"`
-	Path    string   `json:"path"`
-	Title   string   `json:"title"`
-	Snippet string   `json:"snippet"`
-	Tags    []string `json:"tags"`
-	Type    string   `json:"type"`
+	ID       string      `json:"id,omitempty"`
+	Path     string      `json:"path"`
+	Title    string      `json:"title"`
+	Snippet  string      `json:"snippet"`
+	Tags     []string    `json:"tags"`
+	Type     string      `json:"type"`
+	Line     int         `json:"line,omitempty"`
+	LineHash string      `json:"line_hash,omitempty"`
+	Raw      string      `json:"raw,omitempty"`
+	Fields   *TodoFields `json:"fields,omitempty"`
 }
 
 // SearchResponse mirrors GET /api/v1/search.
@@ -219,6 +223,28 @@ type TokenList struct {
 	Tokens []TokenView `json:"tokens"`
 }
 
+// IssuedToken is a newly minted device token. Token is shown only once.
+type IssuedToken struct {
+	Token string `json:"token"`
+	TokenView
+}
+
+// SetupInput creates the first owner and (optionally) a device token.
+type SetupInput struct {
+	Password     string
+	InstanceName string
+	DeviceName   string
+}
+
+// SetupResult is the usable result of a headless first-run setup.
+type SetupResult struct {
+	Username     string
+	InstanceName string
+	DeviceName   string
+	Token        string
+	TokenID      string
+}
+
 // ListOptions narrows a note list request.
 type ListOptions struct {
 	Limit      int
@@ -248,6 +274,36 @@ func (c *Client) AuthStatus(ctx context.Context) (AuthStatus, error) {
 	var out AuthStatus
 	err := c.do(ctx, http.MethodGet, "/api/v1/auth/status", nil, &out, nil)
 	return out, err
+}
+
+// SetupAccount creates the owner account and stores the one-time device token
+// issued by the server when DeviceName is set.
+func (c *Client) SetupAccount(ctx context.Context, in SetupInput) (SetupResult, error) {
+	body := map[string]string{
+		"password":      in.Password,
+		"instance_name": in.InstanceName,
+	}
+	if strings.TrimSpace(in.DeviceName) != "" {
+		body["device_name"] = strings.TrimSpace(in.DeviceName)
+	}
+	var out struct {
+		Username     string       `json:"username"`
+		InstanceName string       `json:"instance_name"`
+		DeviceToken  *IssuedToken `json:"device_token"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/v1/auth/setup", body, &out, nil); err != nil {
+		return SetupResult{}, err
+	}
+	if out.DeviceToken == nil || out.DeviceToken.Token == "" {
+		return SetupResult{}, fmt.Errorf("server completed setup without returning a device token")
+	}
+	return SetupResult{
+		Username:     out.Username,
+		InstanceName: out.InstanceName,
+		DeviceName:   out.DeviceToken.Name,
+		Token:        out.DeviceToken.Token,
+		TokenID:      out.DeviceToken.ID,
+	}, nil
 }
 
 // Me returns the principal behind the configured credential.
@@ -389,33 +445,53 @@ func (c *Client) ListTokens(ctx context.Context) (TokenList, error) {
 	return out, err
 }
 
+// CreateToken mints a new device token and returns its one-time secret.
+func (c *Client) CreateToken(ctx context.Context, name string) (IssuedToken, error) {
+	var out IssuedToken
+	err := c.do(ctx, http.MethodPost, "/api/v1/tokens", map[string]string{"name": name}, &out, nil)
+	return out, err
+}
+
 // RevokeToken deletes a device token.
 func (c *Client) RevokeToken(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/api/v1/tokens/"+url.PathEscape(id), nil, nil, nil)
 }
 
-func (c *Client) do(ctx context.Context, method, path string, body, out any, headers http.Header) error {
-	if c.BaseURL == "" {
-		return fmt.Errorf("server URL is not configured")
+func escapeVaultPath(rel string) string {
+	parts := strings.Split(strings.TrimPrefix(rel, "/"), "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
 	}
+	return strings.Join(parts, "/")
+}
 
+func (c *Client) do(ctx context.Context, method, path string, body, out any, headers http.Header) error {
 	var reader io.Reader
+	var contentType string
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
 			return fmt.Errorf("encode request body: %w", err)
 		}
 		reader = bytes.NewReader(encoded)
+		contentType = "application/json"
+	}
+	return c.doRequest(ctx, method, path, reader, contentType, out, headers)
+}
+
+func (c *Client) doRequest(ctx context.Context, method, path string, body io.Reader, contentType string, out any, headers http.Header) error {
+	if c.BaseURL == "" {
+		return fmt.Errorf("server URL is not configured")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Lewnotes-Client", "cli")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)

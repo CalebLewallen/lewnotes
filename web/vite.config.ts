@@ -21,6 +21,8 @@ export default defineConfig({
 		})
 	],
 	server: {
+		// Dev server is reached by hostname from the lab network, not just localhost.
+		allowedHosts: ['omarchy-dev.homelab.lewallen.io'],
 		proxy: {
 			'/api': 'http://127.0.0.1:8080'
 		}

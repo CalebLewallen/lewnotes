@@ -28,12 +28,13 @@ type subscription struct {
 
 // Hub keeps a bounded history and fans events out to subscribers.
 type Hub struct {
-	mu   sync.Mutex
-	ring []Event
-	max  int
-	next int
-	subs map[chan Event]*subscription
-	now  func() time.Time
+	mu     sync.Mutex
+	ring   []Event
+	max    int
+	next   int
+	subs   map[chan Event]*subscription
+	closed bool
+	now    func() time.Time
 }
 
 // New returns a hub with the given history size (default 1000).
@@ -85,6 +86,21 @@ func (h *Hub) Publish(kind string, data any) Event {
 	return event
 }
 
+// Close ends every live subscription and prevents new ones. Stream handlers
+// return so the HTTP server can shut down without waiting for clients.
+func (h *Hub) Close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.closed = true
+	for sub := range h.subs {
+		delete(h.subs, sub)
+		close(sub)
+	}
+}
+
 // Subscribe atomically registers a subscriber and returns the events after
 // lastID. ok is false when lastID is unknown (the ring wrapped), in which case
 // the caller must send a resync event.
@@ -94,6 +110,10 @@ func (h *Hub) Subscribe(lastID string) (replay []Event, ok bool, ch <-chan Event
 
 	replay, ok = h.replayLocked(lastID)
 	sub := make(chan Event, 64)
+	if h.closed {
+		close(sub)
+		return replay, ok, sub, func() {}
+	}
 	h.subs[sub] = &subscription{ch: sub}
 	cancel = func() {
 		h.mu.Lock()

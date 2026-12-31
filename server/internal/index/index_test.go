@@ -26,8 +26,8 @@ func TestOpenAppliesMigrations(t *testing.T) {
 	if err := ix.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 4 {
-		t.Errorf("user_version = %d, want 4", version)
+	if version != 7 {
+		t.Errorf("user_version = %d, want 7", version)
 	}
 
 	if _, err := os.Stat(ix.Path()); err != nil {

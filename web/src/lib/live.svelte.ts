@@ -28,6 +28,13 @@ const EVENT_TYPES = [
 	'index.scan.started',
 	'index.scan.progress',
 	'index.scan.finished',
+	'todo.created',
+	'todo.updated',
+	'todo.deleted',
+	'attachment.created',
+	'attachment.deleted',
+	'whiteboard.updated',
+	'trash.changed',
 	'resync'
 ];
 
@@ -89,6 +96,10 @@ function handle(event: Event): void {
 		type === 'note.created' ||
 		type === 'note.moved' ||
 		type === 'note.deleted' ||
+		type === 'todo.created' ||
+		type === 'attachment.created' ||
+		type === 'attachment.deleted' ||
+		type === 'whiteboard.updated' ||
 		type === 'tree.changed' ||
 		(type === 'note.updated' && data.origin !== 'web')
 	) {

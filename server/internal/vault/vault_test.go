@@ -94,6 +94,85 @@ func TestWriteAtomicRoundTrip(t *testing.T) {
 	}
 }
 
+func TestTrashLifecycle(t *testing.T) {
+	v := newVault(t)
+	if err := v.WriteAtomic("inbox/Kitchen.md", []byte("# Kitchen\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	trashPath, err := v.MoveToTrash("inbox/Kitchen.md")
+	if err != nil {
+		t.Fatalf("MoveToTrash() error = %v", err)
+	}
+	if !strings.HasPrefix(trashPath, ".lewnotes/trash/") {
+		t.Fatalf("trashPath = %q", trashPath)
+	}
+	entries, err := v.ListTrash()
+	if err != nil {
+		t.Fatalf("ListTrash() error = %v", err)
+	}
+	if len(entries) != 1 || entries[0].OriginalPath != "inbox/Kitchen.md" || entries[0].ETag == "" {
+		t.Fatalf("entries = %+v", entries)
+	}
+	if _, err := v.Stat("inbox/Kitchen.md"); err == nil {
+		t.Fatal("trashed file still resolvable in the vault")
+	}
+
+	if _, err := v.RestoreTrash(entries[0].Name, "inbox/Kitchen.md"); err != nil {
+		t.Fatalf("RestoreTrash() error = %v", err)
+	}
+	if data, _, err := v.Read("inbox/Kitchen.md"); err != nil || string(data) != "# Kitchen\n" {
+		t.Fatalf("restored data = %q, %v", data, err)
+	}
+	if entries, err := v.ListTrash(); err != nil || len(entries) != 0 {
+		t.Fatalf("trash after restore = %+v, %v", entries, err)
+	}
+
+	// Restore refuses to overwrite an existing destination.
+	trashPath, err = v.MoveToTrash("inbox/Kitchen.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.WriteAtomic("inbox/Kitchen.md", []byte("replacement"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Base(filepath.FromSlash(trashPath))
+	if _, err := v.RestoreTrash(name, "inbox/Kitchen.md"); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("RestoreTrash(existing) error = %v, want ErrExist", err)
+	}
+	if err := v.PurgeTrash(name); err != nil {
+		t.Fatalf("PurgeTrash() error = %v", err)
+	}
+	if entries, err := v.ListTrash(); err != nil || len(entries) != 0 {
+		t.Fatalf("trash after purge = %+v, %v", entries, err)
+	}
+}
+
+func TestTrashMovesFolders(t *testing.T) {
+	v := newVault(t)
+	if err := v.WriteAtomic("projects/A.md", []byte("# A\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trashPath, err := v.MoveToTrash("projects")
+	if err != nil {
+		t.Fatalf("MoveToTrash(folder) error = %v", err)
+	}
+	if _, err := v.Stat("projects"); err == nil {
+		t.Fatal("trashed folder still exists")
+	}
+	entries, err := v.ListTrash()
+	if err != nil || len(entries) != 1 || !entries[0].IsDir || entries[0].OriginalPath != "projects" {
+		t.Fatalf("trash entries = %+v, %v", entries, err)
+	}
+	name := filepath.Base(filepath.FromSlash(trashPath))
+	if _, err := v.RestoreTrash(name, "archive/projects"); err != nil {
+		t.Fatalf("RestoreTrash(folder) error = %v", err)
+	}
+	if data, _, err := v.Read("archive/projects/A.md"); err != nil || string(data) != "# A\n" {
+		t.Fatalf("restored folder file = %q, %v", data, err)
+	}
+}
+
 func TestWalkSkipsIgnored(t *testing.T) {
 	v := newVault(t)
 

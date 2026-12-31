@@ -73,6 +73,7 @@ export interface TreeNode {
 	name: string;
 	path: string;
 	type: 'dir' | 'note' | 'board' | 'image' | 'file';
+	todo?: boolean;
 	id?: string;
 	size?: number;
 	modified?: string;
@@ -95,6 +96,11 @@ export interface MoveResult {
 	warnings?: string[];
 }
 
+export interface DeleteResult {
+	deleted: boolean;
+	trash_path: string;
+}
+
 export interface DirMoveResult {
 	moved: boolean;
 	path: string;
@@ -103,13 +109,210 @@ export interface DirMoveResult {
 	warnings?: string[];
 }
 
+export interface DirInfo {
+	path: string;
+	etag: string;
+}
+
+export interface DirDeleteResult {
+	deleted: boolean;
+	path: string;
+	trash_path: string;
+	notes_deleted: number;
+	whiteboards_deleted: number;
+	attachments_deleted: number;
+	warnings?: string[];
+}
+
+export interface TrashItem {
+	name: string;
+	trash_path: string;
+	original_path?: string;
+	deleted_at: string;
+	kind: 'note' | 'whiteboard' | 'folder' | 'file';
+	size: number;
+	is_dir: boolean;
+	etag: string;
+}
+
+export interface TrashList {
+	items: TrashItem[];
+	total: number;
+}
+
+export interface TrashRestoreResult {
+	restored: boolean;
+	path: string;
+	trash_path: string;
+	warnings?: string[];
+}
+
+export interface TrashPurgeResult {
+	purged: boolean;
+	trash_path: string;
+}
+
+export interface TodoFields {
+	completed: boolean;
+	priority?: string;
+	creation_date?: string;
+	completion_date?: string;
+	description: string;
+	projects: string[];
+	contexts: string[];
+	due?: string;
+	metadata?: Record<string, string>;
+}
+
+export interface TodoProjectLink {
+	key: string;
+	id?: string;
+	path?: string;
+	title?: string;
+	resolution: 'resolved' | 'unresolved';
+}
+
+export interface TodoNoteLink {
+	ref: string;
+	id?: string;
+	path?: string;
+	title?: string;
+	resolution: 'resolved' | 'unresolved';
+}
+
+export interface TodoLinks {
+	projects?: TodoProjectLink[];
+	note?: TodoNoteLink;
+}
+
+export interface TodoItem {
+	path: string;
+	line: number;
+	line_hash: string;
+	raw: string;
+	fields: TodoFields;
+	links?: TodoLinks;
+}
+
+export interface TodoList {
+	todos: TodoItem[];
+	total: number;
+}
+
+export interface TodoResult {
+	todo: TodoItem;
+	etag: string;
+}
+
+export interface TodoCount {
+	name: string;
+	count: number;
+	note?: TodoNoteLink;
+}
+
+export interface ProjectSummary {
+	key: string;
+	id?: string;
+	path?: string;
+	title?: string;
+	open: number;
+	done: number;
+}
+
+export interface AddTodoInput {
+	file: string;
+	line?: number;
+	text: string;
+	above?: boolean;
+}
+
+export interface TodoSet {
+	completed?: boolean;
+	priority?: string;
+	due?: string;
+	description?: string;
+	note?: string;
+}
+
+export interface PatchTodoInput {
+	file: string;
+	line: number;
+	line_hash?: string;
+	set?: TodoSet;
+	add_projects?: string[];
+	rm_projects?: string[];
+	add_contexts?: string[];
+	rm_contexts?: string[];
+}
+
+export interface Attachment {
+	path: string;
+	markdown: string;
+	sha256: string;
+	size: number;
+	mime: string;
+}
+
+export interface AttachmentInfo {
+	path: string;
+	etag: string;
+}
+
+export interface AttachmentDeleteResult {
+	deleted: boolean;
+	path: string;
+	trash_path: string;
+	warnings?: string[];
+}
+
+export interface WhiteboardSummary {
+	path: string;
+	etag: string;
+	size: number;
+	element_count: number;
+	has_files: boolean;
+	updated_at: string;
+}
+
+export interface WhiteboardList {
+	whiteboards: WhiteboardSummary[];
+	total: number;
+}
+
+export interface WhiteboardMoveResult {
+	moved: boolean;
+	whiteboard: WhiteboardSummary;
+	links_rewritten: number;
+	warnings?: string[];
+}
+
+export interface WhiteboardScene {
+	type: 'excalidraw';
+	version?: number;
+	source?: string;
+	elements: unknown[];
+	appState?: Record<string, unknown>;
+	files?: Record<string, unknown>;
+	[key: string]: unknown;
+}
+
+export interface Whiteboard {
+	path: string;
+	etag: string;
+	scene: WhiteboardScene;
+}
+
 export interface SearchHit {
-	id: string;
+	id?: string;
 	path: string;
 	title: string;
 	snippet: string;
 	tags: string[];
 	type: 'note' | 'todo' | 'attachment' | 'whiteboard';
+	line?: number;
+	line_hash?: string;
+	raw?: string;
+	fields?: TodoFields;
 }
 
 export interface SearchResponse {
@@ -143,6 +346,10 @@ export interface InstanceSettings {
 	trust_proxy: boolean;
 	listen: string;
 	instance_name?: string;
+}
+
+export interface UserPrefs {
+	theme: 'system' | 'light' | 'dark' | 'solarized-light' | 'solarized-dark' | 'paper';
 }
 
 export interface ProbeResult {
@@ -199,11 +406,11 @@ export function setCSRF(token: string | undefined): void {
 	csrfToken = token ?? '';
 }
 
-async function request<T>(
+async function send(
 	path: string,
 	init: RequestInit = {},
 	fetchFn: FetchFn = fetch
-): Promise<T> {
+): Promise<Response> {
 	const method = (init.method ?? 'GET').toUpperCase();
 	const headers = new Headers(init.headers);
 	if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
@@ -228,6 +435,15 @@ async function request<T>(
 			etag: response.headers.get('ETag') ?? undefined
 		});
 	}
+	return response;
+}
+
+async function request<T>(
+	path: string,
+	init: RequestInit = {},
+	fetchFn: FetchFn = fetch
+): Promise<T> {
+	const response = await send(path, init, fetchFn);
 	if (response.status === 204) return undefined as T;
 	return (await response.json()) as T;
 }
@@ -295,6 +511,13 @@ export const api = {
 			fetchFn
 		);
 	},
+	deleteNote(fetchFn: FetchFn, id: string, etag: string) {
+		return request<DeleteResult>(
+			`/api/v1/notes/${encodeURIComponent(id)}`,
+			{ method: 'DELETE', headers: { 'If-Match': etag } },
+			fetchFn
+		);
+	},
 	createDir(fetchFn: FetchFn, path: string) {
 		return request<{ path: string }>(
 			'/api/v1/dirs',
@@ -309,9 +532,174 @@ export const api = {
 			fetchFn
 		);
 	},
+	dirInfo(fetchFn: FetchFn, path: string) {
+		const clean = path.replace(/^\/+/, '');
+		return request<DirInfo>(`/api/v1/dirs/${encodeVaultPath(clean)}`, {}, fetchFn);
+	},
+	deleteDir(fetchFn: FetchFn, path: string, etag: string) {
+		const clean = path.replace(/^\/+/, '');
+		return request<DirDeleteResult>(
+			`/api/v1/dirs/${encodeVaultPath(clean)}`,
+			{ method: 'DELETE', headers: { 'If-Match': etag } },
+			fetchFn
+		);
+	},
 	search(fetchFn: FetchFn, query: string, limit = 20) {
 		const params = new URLSearchParams({ q: query, limit: String(limit) });
 		return request<SearchResponse>(`/api/v1/search?${params}`, {}, fetchFn);
+	},
+	listTodos(
+		fetchFn: FetchFn,
+		filter: {
+			status?: string;
+			project?: string;
+			context?: string;
+			priority?: string;
+			due_before?: string;
+			file?: string;
+			q?: string;
+		} = {}
+	) {
+		const params = new URLSearchParams();
+		for (const key of ['status', 'project', 'context', 'priority', 'due_before', 'file', 'q'] as const) {
+			const value = filter[key]?.trim();
+			if (value) params.set(key, value);
+		}
+		const query = params.toString();
+		return request<TodoList>(`/api/v1/todos${query ? `?${query}` : ''}`, {}, fetchFn);
+	},
+	addTodo(fetchFn: FetchFn, input: AddTodoInput, etag = '') {
+		return request<TodoResult>(
+			'/api/v1/todos',
+			{
+				method: 'POST',
+				body: JSON.stringify(input),
+				headers: etag ? { 'If-Match': etag } : undefined
+			},
+			fetchFn
+		);
+	},
+	patchTodo(fetchFn: FetchFn, input: PatchTodoInput, etag: string) {
+		return request<TodoResult>(
+			'/api/v1/todos',
+			{
+				method: 'PATCH',
+				body: JSON.stringify(input),
+				headers: { 'If-Match': etag }
+			},
+			fetchFn
+		);
+	},
+	async todoProjects(fetchFn: FetchFn) {
+		const result = await request<{ projects: TodoCount[] }>('/api/v1/todos/projects', {}, fetchFn);
+		return result.projects;
+	},
+	async todoContexts(fetchFn: FetchFn) {
+		const result = await request<{ contexts: TodoCount[] }>('/api/v1/todos/contexts', {}, fetchFn);
+		return result.contexts;
+	},
+	async listProjects(fetchFn: FetchFn) {
+		const result = await request<{ projects: ProjectSummary[] }>('/api/v1/projects', {}, fetchFn);
+		return result.projects;
+	},
+	uploadAttachment(fetchFn: FetchFn, file: File | Blob, filename?: string, folder = '') {
+		const form = new FormData();
+		const name = filename || (file instanceof File ? file.name : 'image.png');
+		form.append('file', file, name);
+		if (folder) form.append('folder', folder);
+		return request<Attachment>('/api/v1/attachments', { method: 'POST', body: form }, fetchFn);
+	},
+	attachmentInfo(fetchFn: FetchFn, path: string) {
+		const clean = path.replace(/^\/+/, '');
+		return request<AttachmentInfo>(`/api/v1/attachments/${encodeVaultPath(clean)}`, {}, fetchFn);
+	},
+	deleteAttachment(fetchFn: FetchFn, path: string, etag: string) {
+		const clean = path.replace(/^\/+/, '');
+		return request<AttachmentDeleteResult>(
+			`/api/v1/attachments/${encodeVaultPath(clean)}`,
+			{ method: 'DELETE', headers: { 'If-Match': etag } },
+			fetchFn
+		);
+	},
+	listWhiteboards(fetchFn: FetchFn = fetch) {
+		return request<WhiteboardList>('/api/v1/whiteboards', {}, fetchFn);
+	},
+	createWhiteboard(fetchFn: FetchFn, path: string) {
+		return request<WhiteboardSummary>(
+			'/api/v1/whiteboards',
+			{ method: 'POST', body: JSON.stringify({ path }) },
+			fetchFn
+		);
+	},
+	moveWhiteboard(fetchFn: FetchFn, path: string, newPath: string, rewriteLinks = true) {
+		return request<WhiteboardMoveResult>(
+			'/api/v1/whiteboards/move',
+			{
+				method: 'POST',
+				body: JSON.stringify({ path, new_path: newPath, rewrite_links: rewriteLinks })
+			},
+			fetchFn
+		);
+	},
+	async getWhiteboard(fetchFn: FetchFn, path: string): Promise<Whiteboard> {
+		const clean = path.replace(/^\/+/, '');
+		const response = await send(`/api/v1/whiteboards/${encodeVaultPath(clean)}`, {}, fetchFn);
+		return {
+			path: clean,
+			etag: response.headers.get('ETag') ?? '',
+			scene: (await response.json()) as WhiteboardScene
+		};
+	},
+	async updateWhiteboard(
+		fetchFn: FetchFn,
+		path: string,
+		scene: WhiteboardScene,
+		etag: string
+	): Promise<Whiteboard> {
+		const clean = path.replace(/^\/+/, '');
+		const response = await send(
+			`/api/v1/whiteboards/${encodeVaultPath(clean)}`,
+			{
+				method: 'PUT',
+				body: JSON.stringify(scene),
+				headers: { 'If-Match': etag }
+			},
+			fetchFn
+		);
+		return {
+			path: clean,
+			etag: response.headers.get('ETag') ?? etag,
+			scene: (await response.json()) as WhiteboardScene
+		};
+	},
+	deleteWhiteboard(fetchFn: FetchFn, path: string, etag: string) {
+		const clean = path.replace(/^\/+/, '');
+		return request<DeleteResult>(
+			`/api/v1/whiteboards/${encodeVaultPath(clean)}`,
+			{ method: 'DELETE', headers: { 'If-Match': etag } },
+			fetchFn
+		);
+	},
+	listTrash(fetchFn: FetchFn = fetch) {
+		return request<TrashList>('/api/v1/trash', {}, fetchFn);
+	},
+	restoreTrash(fetchFn: FetchFn, name: string, etag: string, path = '') {
+		return request<TrashRestoreResult>(
+			`/api/v1/trash/${encodeURIComponent(name)}/restore`,
+			{
+				method: 'POST',
+				body: JSON.stringify(path ? { path } : {}),
+				headers: { 'If-Match': etag }
+			},
+			fetchFn
+		);
+	},
+	purgeTrash(fetchFn: FetchFn, name: string, etag: string) {
+		return request<TrashPurgeResult>(
+			`/api/v1/trash/${encodeURIComponent(name)}`,
+			{ method: 'DELETE', headers: { 'If-Match': etag } },
+			fetchFn
+		);
 	},
 	tree(fetchFn: FetchFn = fetch, depth = 6) {
 		return request<TreeResponse>(`/api/v1/tree?depth=${depth}`, {}, fetchFn);
@@ -339,10 +727,27 @@ export const api = {
 			fetchFn
 		);
 	},
+	renameInstance(fetchFn: FetchFn, instanceName: string) {
+		return request<InstanceSettings>(
+			'/api/v1/settings',
+			{ method: 'PATCH', body: JSON.stringify({ instance_name: instanceName }) },
+			fetchFn
+		);
+	},
 	validateServer(fetchFn: FetchFn, url: string) {
 		return request<ProbeResult>(
 			'/api/v1/settings/validate',
 			{ method: 'POST', body: JSON.stringify({ url }) },
+			fetchFn
+		);
+	},
+	getPrefs(fetchFn: FetchFn = fetch) {
+		return request<UserPrefs>('/api/v1/prefs', {}, fetchFn);
+	},
+	updatePrefs(fetchFn: FetchFn, theme: UserPrefs['theme']) {
+		return request<UserPrefs>(
+			'/api/v1/prefs',
+			{ method: 'PATCH', body: JSON.stringify({ theme }) },
 			fetchFn
 		);
 	},
@@ -382,6 +787,14 @@ export function noteHref(path: string): string {
 
 export function fileHref(path: string): string {
 	return '/api/v1/files/' + path.split('/').map(encodeURIComponent).join('/');
+}
+
+export function whiteboardHref(path: string): string {
+	return '/w/' + path.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+}
+
+function encodeVaultPath(path: string): string {
+	return path.split('/').map(encodeURIComponent).join('/');
 }
 
 export function formatDate(value: string | number): string {

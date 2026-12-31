@@ -1,19 +1,29 @@
-# Development / self-host compose file.
-# Vault and database live in ./data, which is gitignored.
+# Self-host compose file. Pulls the published image; data (vault + SQLite) lives
+# in the named lewnotes-data volume.
+#
+#   docker compose up -d
+#
+# For HTTPS behind a reverse proxy, set LEWNOTES_PUBLIC_URL and
+# LEWNOTES_COOKIE_SECURE=true. For a plain-http localhost quickstart the
+# defaults below work out of the box.
 
 services:
   lewnotes:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    image: lewnotes:dev
+    image: ${LEWNOTES_IMAGE:-ghcr.io/caleblewallen/lewnotes:latest}
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "${LEWNOTES_PORT:-8080}:8080"
     environment:
       LEWNOTES_VAULT: /data/vault
       LEWNOTES_DATA_DIR: /data
       LEWNOTES_LISTEN: ":8080"
-      LEWNOTES_TRUST_PROXY: "false"
+      LEWNOTES_TRUST_PROXY: "${LEWNOTES_TRUST_PROXY:-false}"
+      LEWNOTES_PUBLIC_URL: "${LEWNOTES_PUBLIC_URL:-}"
+      LEWNOTES_COOKIE_SECURE: "${LEWNOTES_COOKIE_SECURE:-false}"
+      LEWNOTES_WEB: "${LEWNOTES_WEB:-true}"
     volumes:
-      - ../data:/data
+      - lewnotes-data:/data
+
+volumes:
+  lewnotes-data:
+    name: lewnotes-data

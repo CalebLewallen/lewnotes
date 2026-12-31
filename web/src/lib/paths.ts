@@ -4,6 +4,10 @@ export function isImageTarget(target: string): boolean {
 	return IMAGE.test(target);
 }
 
+export function isBoardTarget(target: string): boolean {
+	return /\.excalidraw$/i.test(target);
+}
+
 /** Derive a creatable note path from an unresolved wikilink target. */
 export function ghostNotePath(target: string, sourcePath: string): string {
 	let clean = target.trim().replaceAll('\\', '/').replace(/^\/+/, '');
@@ -68,6 +72,22 @@ export function notePathInDir(title: string, dir: string): string {
 	return dir ? `${dir}/${file}` : file;
 }
 
+export function whiteboardFilename(title: string): string {
+	const base = sanitizeName(title);
+	return /\.excalidraw$/i.test(base) ? base : `${base}.excalidraw`;
+}
+
+/** Build a whiteboard path from a title in an explicit directory. */
+export function whiteboardPathInDir(title: string, dir: string): string {
+	const file = whiteboardFilename(title);
+	return dir ? `${dir}/${file}` : file;
+}
+
+/** Build a whiteboard path from a name, preserving the current directory. */
+export function whiteboardPathForName(name: string, sourcePath: string): string {
+	return whiteboardPathInDir(name, parentDir(sourcePath));
+}
+
 /** Root folder for notes. */
 export const INBOX_DIR = 'inbox';
 
@@ -81,6 +101,20 @@ export const ATTACHMENTS_DIR = 'attachments';
 
 export function isAttachmentsPath(path: string): boolean {
 	return path === ATTACHMENTS_DIR || path.startsWith(`${ATTACHMENTS_DIR}/`);
+}
+
+/** Folder that sidebar Archive moves objects under. */
+export const ARCHIVE_DIR = 'archive';
+
+export function isArchivedPath(path: string): boolean {
+	return path === ARCHIVE_DIR || path.startsWith(`${ARCHIVE_DIR}/`);
+}
+
+/** Archive destination preserving the object's relative folder path. */
+export function archivePathFor(path: string): string {
+	const clean = path.replace(/^\/+/, '');
+	if (!clean || isArchivedPath(clean)) return clean;
+	return `${ARCHIVE_DIR}/${clean}`;
 }
 
 /** Build a folder path from a name in an explicit parent directory. */

@@ -72,6 +72,48 @@
         "mutating": false
       },
       {
+        "name": "setup",
+        "summary": "Create the owner account and store the first device token without a browser.",
+        "usage": "lewnotes setup [server] [--instance-name NAME] [--device-name NAME] [--password-stdin] [--json]",
+        "args": [
+          {
+            "name": "server",
+            "description": "Server origin. Defaults to --server, LEWNOTES_SERVER, or an interactive prompt."
+          }
+        ],
+        "flags": [
+          {
+            "name": "--instance-name",
+            "type": "string",
+            "default": "lewnotes",
+            "description": "Instance name shown in the UI and CLI."
+          },
+          {
+            "name": "--device-name",
+            "type": "string",
+            "description": "Device name for the first token. Defaults to the hostname."
+          },
+          {
+            "name": "--password-stdin",
+            "type": "bool",
+            "default": "false",
+            "description": "Read the owner password from stdin (required when stdin is not a terminal)."
+          }
+        ],
+        "output": [
+          "server",
+          "username",
+          "instance_name",
+          "device_name",
+          "auth"
+        ],
+        "examples": [
+          "lewnotes setup https://notes.example.com",
+          "printf '%s' \"$PASSWORD\" | lewnotes setup --server http://localhost:8080 --password-stdin --json"
+        ],
+        "mutating": true
+      },
+      {
         "name": "login",
         "summary": "Approve this device in the browser and store the issued token.",
         "usage": "lewnotes login [server] [--no-browser] [--device-name NAME] [--token-stdin] [--json]",
@@ -156,6 +198,67 @@
           "token"
         ],
         "mutating": false
+      },
+      {
+        "name": "token",
+        "summary": "List, create, and revoke device tokens.",
+        "mutating": false,
+        "children": [
+          {
+            "name": "list",
+            "summary": "List active device tokens.",
+            "usage": "lewnotes token list [--json]",
+            "output": [
+              "tokens"
+            ],
+            "mutating": false
+          },
+          {
+            "name": "create",
+            "summary": "Mint a device token; the secret is printed once.",
+            "usage": "lewnotes token create \u003cname\u003e [--json]",
+            "args": [
+              {
+                "name": "name",
+                "description": "Display name for the token.",
+                "required": true
+              }
+            ],
+            "output": [
+              "token",
+              "id",
+              "name",
+              "prefix",
+              "scope",
+              "created_at",
+              "last_used_at"
+            ],
+            "examples": [
+              "lewnotes token create laptop --json"
+            ],
+            "mutating": true
+          },
+          {
+            "name": "revoke",
+            "summary": "Revoke one device token by id.",
+            "usage": "lewnotes token revoke \u003cid\u003e [--json]",
+            "args": [
+              {
+                "name": "id",
+                "description": "Token id from `lewnotes token list`.",
+                "required": true
+              }
+            ],
+            "output": [
+              "revoked",
+              "id"
+            ],
+            "examples": [
+              "lewnotes token revoke 01JC8Z9K2M4N6P8Q0R2S4T6V8W --json"
+            ],
+            "mutating": true
+          }
+        ]
       },
       {
         "name": "config",
@@ -459,13 +562,569 @@
         ]
       },
       {
+        "name": "attach",
+        "summary": "Upload, list, and delete files in the attachments folder.",
+        "usage": "lewnotes attach \u003cfile\u003e [--folder DIR] [--json]",
+        "args": [
+          {
+            "name": "file",
+            "description": "Local file to upload.",
+            "required": true
+          }
+        ],
+        "flags": [
+          {
+            "name": "--folder",
+            "type": "string",
+            "description": "Subfolder inside the configured attachments folder."
+          }
+        ],
+        "output": [
+          "path",
+          "markdown",
+          "sha256",
+          "size",
+          "mime"
+        ],
+        "examples": [
+          "lewnotes attach ./sketch.png --folder notes/kitchen --json",
+          "lewnotes attach ./report.pdf --json"
+        ],
+        "mutating": true,
+        "children": [
+          {
+            "name": "list",
+            "summary": "List attachments with metadata and orphan state.",
+            "usage": "lewnotes attach list [--orphaned] [--json[=lines]]",
+            "flags": [
+              {
+                "name": "--orphaned",
+                "type": "bool",
+                "default": "false",
+                "description": "Only show attachments that no note references."
+              }
+            ],
+            "output": [
+              "path",
+              "sha256",
+              "size",
+              "mime",
+              "orphaned"
+            ],
+            "examples": [
+              "lewnotes attach list --orphaned --json"
+            ],
+            "mutating": false
+          },
+          {
+            "name": "rm",
+            "summary": "Soft-delete an attachment into .lewnotes/trash.",
+            "usage": "lewnotes attach rm \u003cpath\u003e --yes [--json]",
+            "args": [
+              {
+                "name": "path",
+                "description": "Vault-relative attachment path, unique path suffix, or unique filename.",
+                "required": true
+              }
+            ],
+            "flags": [
+              {
+                "name": "--yes",
+                "type": "bool",
+                "default": "false",
+                "description": "Confirm deletion when stdin is not a terminal."
+              }
+            ],
+            "output": [
+              "deleted",
+              "path",
+              "trash_path",
+              "warnings"
+            ],
+            "examples": [
+              "lewnotes attach rm attachments/notes/kitchen/sketch.png --yes --json"
+            ],
+            "mutating": true
+          }
+        ]
+      },
+      {
+        "name": "board",
+        "summary": "List, create, show, inspect, replace, move, and delete Excalidraw whiteboards.",
+        "mutating": false,
+        "children": [
+          {
+            "name": "list",
+            "summary": "List indexed whiteboards with element and file counts.",
+            "usage": "lewnotes board list [--json[=lines]]",
+            "output": [
+              "whiteboards",
+              "path",
+              "etag",
+              "size",
+              "element_count",
+              "has_files",
+              "updated_at",
+              "total"
+            ],
+            "examples": [
+              "lewnotes board list --json"
+            ],
+            "mutating": false
+          },
+          {
+            "name": "new",
+            "summary": "Create an empty .excalidraw scene.",
+            "usage": "lewnotes board new \u003cpath\u003e [--json]",
+            "args": [
+              {
+                "name": "path",
+                "description": "Vault-relative path; .excalidraw is appended when omitted.",
+                "required": true
+              }
+            ],
+            "output": [
+              "path",
+              "etag",
+              "size",
+              "element_count",
+              "has_files",
+              "updated_at"
+            ],
+            "examples": [
+              "lewnotes board new whiteboards/Kitchen --json"
+            ],
+            "mutating": true
+          },
+          {
+            "name": "show",
+            "summary": "Print a whiteboard scene by path, path suffix, or unique basename.",
+            "usage": "lewnotes board show \u003cref\u003e [--json]",
+            "args": [
+              {
+                "name": "ref",
+                "description": "Whiteboard reference.",
+                "required": true
+              }
+            ],
+            "output": [
+              "path",
+              "etag",
+              "scene"
+            ],
+            "examples": [
+              "lewnotes board show whiteboards/Kitchen.excalidraw --json",
+              "lewnotes board show Kitchen --json"
+            ],
+            "mutating": false
+          },
+          {
+            "name": "info",
+            "summary": "Show whiteboard metadata and ETag without downloading the scene.",
+            "usage": "lewnotes board info \u003cref\u003e [--json]",
+            "args": [
+              {
+                "name": "ref",
+                "description": "Whiteboard reference.",
+                "required": true
+              }
+            ],
+            "output": [
+              "path",
+              "etag",
+              "size",
+              "element_count",
+              "has_files",
+              "updated_at"
+            ],
+            "examples": [
+              "lewnotes board info whiteboards/Kitchen.excalidraw --json",
+              "lewnotes board info Kitchen --json"
+            ],
+            "mutating": false
+          },
+          {
+            "name": "replace",
+            "summary": "Replace a whiteboard scene with an If-Match conflict check.",
+            "usage": "lewnotes board replace \u003cref\u003e (--file PATH | --stdin) --etag ETAG [--json]",
+            "args": [
+              {
+                "name": "ref",
+                "description": "Whiteboard reference.",
+                "required": true
+              }
+            ],
+            "flags": [
+              {
+                "name": "--file",
+                "type": "string",
+                "description": "Read the replacement scene from a local file."
+              },
+              {
+                "name": "--stdin",
+                "type": "bool",
+                "default": "false",
+                "description": "Read the replacement scene from stdin."
+              },
+              {
+                "name": "--etag",
+                "type": "string",
+                "description": "ETag from board show; a stale value exits 5.",
+                "required": true
+              }
+            ],
+            "output": [
+              "path",
+              "etag",
+              "scene"
+            ],
+            "examples": [
+              "lewnotes board replace Kitchen --file scene.excalidraw --etag '\"abc...\"' --json",
+              "cat scene.excalidraw | lewnotes board replace Kitchen --stdin --etag \"$ETAG\" --json"
+            ],
+            "mutating": true
+          },
+          {
+            "name": "mv",
+            "summary": "Move or rename a whiteboard, rewriting inbound embeds by default.",
+            "usage": "lewnotes board mv \u003cref\u003e \u003cnew-path\u003e [--no-rewrite] [--json]",
+            "args": [
+              {
+                "name": "ref",
+                "description": "Whiteboard reference.",
+                "required": true
+              },
+              {
+                "name": "new-path",
+                "description": "Destination vault-relative path; .excalidraw is appended when omitted.",
+                "required": true
+              }
+            ],
+            "flags": [
+              {
+                "name": "--no-rewrite",
+                "type": "bool",
+                "default": "false",
+                "description": "Do not rewrite inbound wikilinks/embeds."
+              }
+            ],
+            "output": [
+              "moved",
+              "whiteboard",
+              "links_rewritten",
+              "warnings"
+            ],
+            "examples": [
+              "lewnotes board mv whiteboards/Kitchen whiteboards/Hall --json",
+              "lewnotes board mv Kitchen inbox/Hall --json"
+            ],
+            "mutating": true
+          },
+          {
+            "name": "rm",
+            "summary": "Soft-delete a whiteboard into .lewnotes/trash.",
+            "usage": "lewnotes board rm \u003cref\u003e --yes [--json]",
+            "args": [
+              {
+                "name": "ref",
+                "description": "Whiteboard reference.",
+                "required": true
+              }
+            ],
+            "flags": [
+              {
+                "name": "--yes",
+                "type": "bool",
+                "default": "false",
+                "description": "Confirm deletion when stdin is not a terminal."
+              }
+            ],
+            "output": [
+              "deleted",
+              "trash_path"
+            ],
+            "examples": [
+              "lewnotes board rm Kitchen --yes --json"
+            ],
+            "mutating": true
+          }
+        ]
+      },
+      {
+        "name": "project",
+        "summary": "List project notes and their todo counts.",
+        "mutating": false,
+        "children": [
+          {
+            "name": "list",
+            "summary": "List notes with frontmatter project: \u003ckey\u003e and their open/done todo counts.",
+            "usage": "lewnotes project list [--json[=lines]]",
+            "output": [
+              "key",
+              "id",
+              "path",
+              "title",
+              "open",
+              "done"
+            ],
+            "examples": [
+              "lewnotes project list --json"
+            ],
+            "mutating": false
+          }
+        ]
+      },
+      {
+        "name": "todo",
+        "summary": "List and edit todo.txt lines in configured todo files.",
+        "mutating": false,
+        "children": [
+          {
+            "name": "list",
+            "summary": "List todo lines with parsed fields and line hashes.",
+            "usage": "lewnotes todo list [--status open|done|all] [--project P] [--context C] [--priority A] [--due-before DATE] [--file FILE] [--q TEXT] [--json[=lines]]",
+            "flags": [
+              {
+                "name": "--status",
+                "type": "string",
+                "default": "open",
+                "description": "open, done, or all."
+              },
+              {
+                "name": "--project",
+                "type": "string",
+                "description": "Only lines carrying this +project."
+              },
+              {
+                "name": "--context",
+                "type": "string",
+                "description": "Only lines carrying this @context."
+              },
+              {
+                "name": "--priority",
+                "type": "string",
+                "description": "Only lines with this priority letter."
+              },
+              {
+                "name": "--due-before",
+                "type": "string",
+                "description": "Only lines with due: before YYYY-MM-DD."
+              },
+              {
+                "name": "--file",
+                "type": "string",
+                "description": "Only this todo file."
+              },
+              {
+                "name": "--q",
+                "type": "string",
+                "description": "Case-insensitive substring filter on the raw line."
+              }
+            ],
+            "output": [
+              "path",
+              "line",
+              "line_hash",
+              "raw",
+              "fields"
+            ],
+            "examples": [
+              "lewnotes todo list --project home --json",
+              "lewnotes todo list --status all --file todo.md --json=lines"
+            ],
+            "mutating": false
+          },
+          {
+            "name": "add",
+            "summary": "Append a todo line to a todo file, creating it if needed.",
+            "usage": "lewnotes todo add \u003ctext\u003e [--file todo.md] [--line N] [--above] [--note REF] [--json]",
+            "args": [
+              {
+                "name": "text",
+                "description": "Todo line text, including +project, @context, and key:value tokens.",
+                "required": true
+              }
+            ],
+            "flags": [
+              {
+                "name": "--file",
+                "type": "string",
+                "default": "todo.md",
+                "description": "Todo file; must match todos.globs."
+              },
+              {
+                "name": "--line",
+                "type": "int",
+                "description": "Insert relative to this existing line."
+              },
+              {
+                "name": "--above",
+                "type": "bool",
+                "default": "false",
+                "description": "Insert above --line, or at the top when --line is omitted."
+              },
+              {
+                "name": "--note",
+                "type": "string",
+                "description": "Link a description note by id or vault-relative path (writes note:\u003cref\u003e)."
+              }
+            ],
+            "output": [
+              "todo",
+              "etag"
+            ],
+            "examples": [
+              "lewnotes todo add 'Call plumber +home @errands due:2026-01-12' --json",
+              "lewnotes todo add 'Fix sink +home' --note notes/sink.md --json",
+              "lewnotes todo add 'Ship release' --file todos/work.md --json"
+            ],
+            "mutating": true
+          },
+          {
+            "name": "done",
+            "summary": "Mark a todo line complete (prepends x \u003ctoday\u003e and strips priority).",
+            "usage": "lewnotes todo done \u003cfile\u003e:\u003cline\u003e [--line-hash HASH] [--json]",
+            "args": [
+              {
+                "name": "target",
+                "description": "Todo file and line number, e.g. todo.md:4.",
+                "required": true
+              }
+            ],
+            "flags": [
+              {
+                "name": "--line-hash",
+                "type": "string",
+                "description": "Expected line hash; stale hashes exit 5 with candidates."
+              }
+            ],
+            "output": [
+              "todo",
+              "etag"
+            ],
+            "examples": [
+              "lewnotes todo done todo.md:4 --json"
+            ],
+            "mutating": true
+          },
+          {
+            "name": "undone",
+            "summary": "Reopen a completed todo line.",
+            "usage": "lewnotes todo undone \u003cfile\u003e:\u003cline\u003e [--line-hash HASH] [--json]",
+            "args": [
+              {
+                "name": "target",
+                "description": "Todo file and line number, e.g. todo.md:4.",
+                "required": true
+              }
+            ],
+            "flags": [
+              {
+                "name": "--line-hash",
+                "type": "string",
+                "description": "Expected line hash; stale hashes exit 5 with candidates."
+              }
+            ],
+            "output": [
+              "todo",
+              "etag"
+            ],
+            "mutating": true
+          },
+          {
+            "name": "edit",
+            "summary": "Edit a todo line's fields, projects, and contexts in place.",
+            "usage": "lewnotes todo edit \u003cfile\u003e:\u003cline\u003e [--set KEY=VALUE]... [--note REF] [--clear-note] [--add-project P] [--rm-project P] [--add-context C] [--rm-context C] [--line-hash HASH] [--json]",
+            "args": [
+              {
+                "name": "target",
+                "description": "Todo file and line number, e.g. todo.md:4.",
+                "required": true
+              }
+            ],
+            "flags": [
+              {
+                "name": "--set",
+                "type": "string",
+                "description": "Repeatable KEY=VALUE: completed, priority, due, description, note."
+              },
+              {
+                "name": "--note",
+                "type": "string",
+                "description": "Link a description note by id or vault-relative path (writes note:\u003cref\u003e)."
+              },
+              {
+                "name": "--clear-note",
+                "type": "bool",
+                "default": "false",
+                "description": "Remove the note:\u003cref\u003e metadata token."
+              },
+              {
+                "name": "--add-project",
+                "type": "string",
+                "description": "Add a +project token; repeatable."
+              },
+              {
+                "name": "--rm-project",
+                "type": "string",
+                "description": "Remove a +project token; repeatable."
+              },
+              {
+                "name": "--add-context",
+                "type": "string",
+                "description": "Add an @context token; repeatable."
+              },
+              {
+                "name": "--rm-context",
+                "type": "string",
+                "description": "Remove an @context token; repeatable."
+              },
+              {
+                "name": "--line-hash",
+                "type": "string",
+                "description": "Expected line hash; stale hashes exit 5 with candidates."
+              }
+            ],
+            "output": [
+              "todo",
+              "etag"
+            ],
+            "examples": [
+              "lewnotes todo edit todo.md:4 --set due=2026-01-12 --add-context errands --json",
+              "lewnotes todo edit todo.md:4 --note notes/sink.md --json"
+            ],
+            "mutating": true
+          },
+          {
+            "name": "projects",
+            "summary": "List distinct +project tokens and counts.",
+            "usage": "lewnotes todo projects [--json[=lines]]",
+            "output": [
+              "name",
+              "count"
+            ],
+            "mutating": false
+          },
+          {
+            "name": "contexts",
+            "summary": "List distinct @context tokens and counts.",
+            "usage": "lewnotes todo contexts [--json[=lines]]",
+            "output": [
+              "name",
+              "count"
+            ],
+            "mutating": false
+          }
+        ]
+      },
+      {
         "name": "search",
-        "summary": "Search with the shared query grammar.",
+        "summary": "Search notes or todos with the shared query grammar.",
         "usage": "lewnotes search \u003cquery\u003e [--limit N] [--json[=lines]]",
         "args": [
           {
             "name": "query",
-            "description": "Free text plus tag:, path:, is:, has:, and -negation.",
+            "description": "Free text plus tag:, path:, is:, has:, todo:open|done|overdue, project:, context:, and -negation.",
             "required": true
           }
         ],
@@ -488,7 +1147,8 @@
           "next_cursor"
         ],
         "examples": [
-          "lewnotes search 'tag:project is:unresolved' --json"
+          "lewnotes search 'tag:project is:unresolved' --json",
+          "lewnotes search 'todo:open project:home' --json"
         ],
         "mutating": false
       },

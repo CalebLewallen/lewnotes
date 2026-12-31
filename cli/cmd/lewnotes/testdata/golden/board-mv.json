@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "data": {
+    "moved": true,
+    "whiteboard": {
+      "path": "whiteboards/Hall.excalidraw",
+      "etag": "\"etag-board-kitchen\"",
+      "size": 146,
+      "element_count": 2,
+      "has_files": false,
+      "updated_at": "2026-11-22T10:00:00Z"
+    },
+    "links_rewritten": 1
+  },
+  "warnings": []
+}

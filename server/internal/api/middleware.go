@@ -27,16 +27,18 @@ func authMiddleware(opts Options, next http.Handler) http.Handler {
 
 		ip := clientIP(r, opts.TrustProxy)
 		bearer := bearerToken(r)
-		if bearer != "" {
-			if allow, retry := opts.VerifyLimiter.Allow("ip:" + ip); !allow {
-				writeRateLimited(w, r, retry)
-				return
-			}
-		}
 
 		principal, err := opts.Auth.Authenticate(r.Context(), opts.Auth.SessionFromRequest(r), bearer)
 		if err != nil {
 			if errors.Is(err, auth.ErrUnauthenticated) {
+				if bearer != "" {
+					// Only failed token verifications count toward the brute-force
+					// limiter; valid traffic is governed by GeneralLimiter below.
+					if allow, retry := opts.VerifyLimiter.Allow("ip:" + ip); !allow {
+						writeRateLimited(w, r, retry)
+						return
+					}
+				}
 				w.Header().Set("WWW-Authenticate", `Bearer realm="lewnotes"`)
 				writeProblem(w, r, http.StatusUnauthorized, "unauthenticated", "Sign in or provide a valid device token.")
 				return

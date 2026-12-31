@@ -48,6 +48,13 @@ func (e *ConflictError) Error() string {
 	return "note changed since the provided if-match"
 }
 
+// FileIndexer is notified when note files change so derived indexes (for
+// example todos) can stay in step without importing their packages here.
+type FileIndexer interface {
+	IndexFile(ctx context.Context, rel string, data []byte) error
+	RemoveFile(ctx context.Context, rel string) error
+}
+
 // Options wires the note service.
 type Options struct {
 	Vault    *vault.Vault
@@ -57,6 +64,8 @@ type Options struct {
 	MaxBytes int64
 	// Attachments is the vault-relative folder reserved for uploaded files.
 	Attachments string
+	// Indexers are optional observers refreshed after note writes.
+	Indexers []FileIndexer
 }
 
 // Service is the single mutation path for notes.
@@ -67,6 +76,8 @@ type Service struct {
 	logger      *slog.Logger
 	maxBytes    int64
 	attachments string
+	indexers    []FileIndexer
+	todoMatcher func(string) bool
 }
 
 // New builds a note service.
@@ -84,7 +95,20 @@ func New(opts Options) *Service {
 		logger:      opts.Logger,
 		maxBytes:    opts.MaxBytes,
 		attachments: strings.Trim(strings.ReplaceAll(opts.Attachments, `\`, "/"), "/"),
+		indexers:    append([]FileIndexer(nil), opts.Indexers...),
 	}
+}
+
+// AddIndexer registers a derived index observer after both services exist.
+func (s *Service) AddIndexer(indexer FileIndexer) {
+	if indexer != nil {
+		s.indexers = append(s.indexers, indexer)
+	}
+}
+
+// SetTodoMatcher marks matching markdown files as todo files in Tree.
+func (s *Service) SetTodoMatcher(match func(string) bool) {
+	s.todoMatcher = match
 }
 
 // Note is the API representation of one note.
@@ -184,6 +208,21 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Note, error) {
 	}
 	s.publish(ctx, "note.created", note)
 	return note, nil
+}
+
+// ReindexFile refreshes the index and link tables after another vault writer
+// modifies a markdown file (for example a todo line edit). The file must have
+// a valid frontmatter id.
+func (s *Service) ReindexFile(ctx context.Context, rel string) error {
+	data, info, err := s.readFile(rel)
+	if err != nil {
+		return err
+	}
+	if _, err := s.reindex(ctx, rel, data, info); err != nil {
+		return err
+	}
+	s.reResolveLinks(ctx)
+	return nil
 }
 
 // Read returns one note by id.
@@ -362,7 +401,33 @@ func (s *Service) reindex(ctx context.Context, rel string, data []byte, info fs.
 	if err := s.refreshLinks(ctx, row.ID, doc.Body); err != nil {
 		return index.Note{}, err
 	}
+	for _, indexer := range s.indexers {
+		if err := indexer.IndexFile(ctx, rel, data); err != nil {
+			return index.Note{}, fmt.Errorf("refresh derived index for %s: %w", rel, err)
+		}
+	}
 	return row, nil
+}
+
+func (s *Service) notifyRemoved(ctx context.Context, rel string) error {
+	for _, indexer := range s.indexers {
+		if err := indexer.RemoveFile(ctx, rel); err != nil {
+			return fmt.Errorf("remove derived index for %s: %w", rel, err)
+		}
+	}
+	return nil
+}
+
+func (s *Service) notifyMoved(ctx context.Context, oldRel, newRel string, data []byte) error {
+	if err := s.notifyRemoved(ctx, oldRel); err != nil {
+		return err
+	}
+	for _, indexer := range s.indexers {
+		if err := indexer.IndexFile(ctx, newRel, data); err != nil {
+			return fmt.Errorf("refresh derived index for %s: %w", newRel, err)
+		}
+	}
+	return nil
 }
 
 // reResolveLinks re-resolves every note's links after the set of paths

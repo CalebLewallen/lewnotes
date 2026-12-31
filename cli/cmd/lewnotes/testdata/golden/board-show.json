@@ -1,0 +1,25 @@
+{
+  "ok": true,
+  "data": {
+    "path": "whiteboards/Kitchen.excalidraw",
+    "etag": "\"etag-board-kitchen\"",
+    "scene": {
+      "type": "excalidraw",
+      "version": 2,
+      "source": "lewnotes",
+      "elements": [
+        {
+          "id": "a",
+          "type": "rectangle"
+        },
+        {
+          "id": "b",
+          "type": "text"
+        }
+      ],
+      "appState": {},
+      "files": {}
+    }
+  },
+  "warnings": []
+}

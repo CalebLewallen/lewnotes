@@ -11,7 +11,7 @@ import (
 var envKeys = []string{
 	"LEWNOTES_LISTEN", "LEWNOTES_DATA_DIR", "LEWNOTES_LOG_LEVEL", "LEWNOTES_PUBLIC_URL",
 	"LEWNOTES_TRUST_PROXY", "LEWNOTES_VAULT", "LEWNOTES_COOKIE_SECURE", "LEWNOTES_SESSION_TTL",
-	"LEWNOTES_TOKEN_LAST_USED_INTERVAL",
+	"LEWNOTES_TOKEN_LAST_USED_INTERVAL", "LEWNOTES_WEB",
 }
 
 func clearEnv(t *testing.T) {
@@ -51,6 +51,32 @@ func TestDefaults(t *testing.T) {
 	}
 	if cfg.Auth.TokenLastUsedInterval.Std() != time.Hour {
 		t.Errorf("token last-used interval = %v", cfg.Auth.TokenLastUsedInterval.Std())
+	}
+	if !cfg.Server.Web {
+		t.Error("server.web default = false, want true")
+	}
+}
+
+func TestWebEnvOverride(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("LEWNOTES_WEB", "false")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Server.Web {
+		t.Error("server.web = true after LEWNOTES_WEB=false")
+	}
+}
+
+func TestInvalidWebEnvValueNamesVariable(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("LEWNOTES_WEB", "sometimes")
+
+	_, err := Load("")
+	if err == nil || !strings.Contains(err.Error(), "LEWNOTES_WEB") {
+		t.Fatalf("Load() error = %v, want a LEWNOTES_WEB error", err)
 	}
 }
 

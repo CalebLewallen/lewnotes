@@ -12,10 +12,12 @@ import {
   type ViewUpdate
 } from '@codemirror/view';
 
-import { fileHref } from '../api';
+import { api, fileHref, whiteboardHref } from '../api';
+import { mountExcalidraw, type MountedExcalidraw } from '../excalidraw';
 
 export interface LiveMarkdownOptions {
   resolveImage?: (src: string) => string;
+  resolveBoard?: (target: string) => string | null;
 }
 
 export interface WikilinkClick {
@@ -53,6 +55,7 @@ export interface ParsedTable {
 const WIKILINK = /(!?)\[\[([^\]\n]+)\]\]/g;
 const MARKDOWN_IMAGE = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/;
 const IMAGE_PATH = /\.(png|jpe?g|gif|webp|svg|avif|pdf)$/i;
+const BOARD_PATH = /\.excalidraw$/i;
 const TAG = /(^|[\s([{>])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu;
 const TABLE_INLINE =
   /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[\[[^\]\n]+\]\]|\[[^\]\n]+\]\([^)\n]+\))/g;
@@ -368,6 +371,18 @@ function addWikilinks(
         const alias = pipe >= 0 ? inner.slice(pipe + 1).trim() : '';
         excludedRanges.push({ from, to: matchEnd });
         if (!target) continue;
+
+        if (!isActive && bang && BOARD_PATH.test(target)) {
+          const resolved = options.resolveBoard ? options.resolveBoard(target) : target;
+          addReplacement(
+            pending,
+            from,
+            from + match[0].length,
+            new WhiteboardWidget(target, resolved, alias || target)
+          );
+          replacedRanges.push({ from, to: matchEnd });
+          continue;
+        }
 
         if (!isActive && bang && IMAGE_PATH.test(target)) {
           addReplacement(
@@ -706,6 +721,93 @@ class TableWidget extends WidgetType {
     });
 
     return wrap;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class WhiteboardWidget extends WidgetType {
+  readonly target: string;
+  readonly path: string | null;
+  readonly label: string;
+  private handle: MountedExcalidraw | null = null;
+  private destroyed = false;
+
+  constructor(target: string, path: string | null, label: string) {
+    super();
+    this.target = target;
+    this.path = path;
+    this.label = label;
+  }
+
+  eq(other: WhiteboardWidget): boolean {
+    return other.target === this.target && other.path === this.path && other.label === this.label;
+  }
+
+  toDOM(): HTMLElement {
+    this.destroyed = false;
+    if (!this.path) {
+      const missing = document.createElement('div');
+      missing.className = 'cm-live-board cm-live-board-missing';
+      missing.textContent = `Whiteboard not found: ${this.target}`;
+      return missing;
+    }
+
+    const anchor = document.createElement('a');
+    anchor.className = 'cm-live-board';
+    anchor.href = whiteboardHref(this.path);
+    anchor.title = `Open ${this.label}`;
+    anchor.setAttribute('aria-label', `Open whiteboard ${this.label}`);
+
+    const caption = document.createElement('span');
+    caption.className = 'cm-live-board-caption';
+    caption.textContent = this.label;
+
+    const frame = document.createElement('div');
+    frame.className = 'cm-live-board-preview';
+    const loading = document.createElement('span');
+    loading.className = 'cm-live-board-loading';
+    loading.textContent = 'Loading whiteboard…';
+    frame.append(loading);
+
+    anchor.append(caption, frame);
+    void this.mount(frame);
+    return anchor;
+  }
+
+  private async mount(frame: HTMLElement): Promise<void> {
+    const path = this.path;
+    if (!path) return;
+    try {
+      const board = await api.getWhiteboard(fetch, path);
+      if (this.destroyed) return;
+      frame.replaceChildren();
+      const handle = await mountExcalidraw({
+        container: frame,
+        initialScene: board.scene,
+        viewMode: true
+      });
+      if (this.destroyed) {
+        handle.destroy();
+        return;
+      }
+      this.handle = handle;
+    } catch {
+      if (this.destroyed) return;
+      frame.replaceChildren();
+      const message = document.createElement('span');
+      message.className = 'cm-live-board-error';
+      message.textContent = 'Could not load this whiteboard.';
+      frame.append(message);
+    }
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.handle?.destroy();
+    this.handle = null;
   }
 
   ignoreEvent(): boolean {

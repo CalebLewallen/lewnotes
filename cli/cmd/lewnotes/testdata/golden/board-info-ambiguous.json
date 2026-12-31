@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "warnings": [],
+  "error": {
+    "code": "ambiguous_ref",
+    "message": "\"Dup\" matches more than one item: other/Dup.excalidraw, second/Dup.excalidraw"
+  }
+}

@@ -308,6 +308,65 @@ func treeContains(nodes []notes.TreeNode, path string) bool {
 	return false
 }
 
+func TestDeleteDirMovesToTrashAndCleansIndex(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	mustCreate(t, f.svc, "projects/A.md", "# A\n")
+	b := mustCreate(t, f.svc, "projects/B.md", "# B\n")
+	outside := mustCreate(t, f.svc, "outside.md", "# Outside\n\nSee [[projects/A]].\n")
+
+	info, err := f.svc.DirInfo(ctx, "projects")
+	if err != nil {
+		t.Fatalf("DirInfo() error = %v", err)
+	}
+	if info.Path != "projects" || info.ETag == "" {
+		t.Fatalf("DirInfo() = %+v", info)
+	}
+	if _, err := f.svc.DeleteDir(ctx, "projects", ""); !errors.Is(err, notes.ErrPreconditionRequired) {
+		t.Fatalf("DeleteDir(no If-Match) error = %v, want ErrPreconditionRequired", err)
+	}
+	if _, err := f.svc.DeleteDir(ctx, "projects", `"stale"`); err == nil {
+		t.Fatal("DeleteDir(stale) error = nil")
+	} else {
+		var conflict *notes.ConflictError
+		if !errors.As(err, &conflict) || conflict.ETag != info.ETag {
+			t.Fatalf("DeleteDir(stale) error = %v, want conflict with %s", err, info.ETag)
+		}
+	}
+
+	result, err := f.svc.DeleteDir(ctx, "projects", info.ETag)
+	if err != nil {
+		t.Fatalf("DeleteDir() error = %v", err)
+	}
+	if !result.Deleted || result.Path != "projects" || result.NotesDeleted != 2 ||
+		!strings.HasPrefix(result.TrashPath, ".lewnotes/trash/") {
+		t.Fatalf("DeleteDir() = %+v", result)
+	}
+	if _, err := f.vault.Stat("projects"); err == nil {
+		t.Fatal("deleted folder still exists in the vault")
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, filepath.FromSlash(result.TrashPath), "A.md")); err != nil {
+		t.Errorf("trashed folder content missing: %v", err)
+	}
+	for _, id := range []string{b.ID} {
+		if _, err := f.svc.Read(ctx, id); !errors.Is(err, notes.ErrNotFound) {
+			t.Errorf("Read(%s) after DeleteDir error = %v, want ErrNotFound", id, err)
+		}
+	}
+	after, err := f.svc.Read(ctx, outside.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range after.Links {
+		if link.Target == "projects/A" && link.Resolution != "unresolved" {
+			t.Errorf("link to deleted folder note = %+v, want unresolved", link)
+		}
+	}
+	if tree, err := f.svc.Tree(ctx, "", 5); err != nil || treeContains(tree, "projects") {
+		t.Errorf("tree after DeleteDir = %+v, %v", tree, err)
+	}
+}
+
 func TestAttachmentsRejectNotes(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -367,6 +426,7 @@ func TestTreeIncludesFiles(t *testing.T) {
 	if err := f.vault.WriteAtomic("notes/board.excalidraw", []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	f.svc.SetTodoMatcher(func(rel string) bool { return rel == "notes/Kitchen.md" })
 
 	tree, err := f.svc.Tree(ctx, "", 5)
 	if err != nil {
@@ -385,6 +445,9 @@ func TestTreeIncludesFiles(t *testing.T) {
 	if byPath["notes"].Type != "dir" || byPath["attachments/sketch.png"].Type != "image" ||
 		byPath["notes/board.excalidraw"].Type != "board" || byPath["notes/Kitchen.md"].Type != "note" {
 		t.Errorf("tree types = %+v", byPath)
+	}
+	if !byPath["notes/Kitchen.md"].Todo || byPath["notes/board.excalidraw"].Todo {
+		t.Errorf("tree todo flags = %+v", byPath)
 	}
 
 	data, contentType, etag, err := f.svc.ReadFile(ctx, "attachments/sketch.png")

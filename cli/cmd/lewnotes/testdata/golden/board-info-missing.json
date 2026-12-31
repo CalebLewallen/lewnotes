@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "warnings": [],
+  "error": {
+    "code": "error",
+    "message": "no whiteboard matches \"Missing\""
+  }
+}

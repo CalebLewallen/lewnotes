@@ -1,6 +1,6 @@
 # Architecture rule
 
-- The HTTP API is the contract. Any capability added to the web UI, CLI, or TUI must exist as an endpoint first.
+- The HTTP API is the contract. Any capability added to the web UI or CLI must exist as an endpoint first.
 - `server/` owns the vault and the SQLite index. `cli/client` talks HTTP only and must never import `server/internal/...`.
 - SQLite is disposable: a rebuild from files must reproduce the same index. Only sessions, tokens, and preferences may be lost.
 - The server is the sole writer of vault files. Do not add a filesystem watcher or a merge-on-external-change path; log drift instead.

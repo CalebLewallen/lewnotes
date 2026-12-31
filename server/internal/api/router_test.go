@@ -51,6 +51,39 @@ func TestUnknownClientRouteServesSPA(t *testing.T) {
 	}
 }
 
+func TestWebCanBeDisabled(t *testing.T) {
+	handler := NewRouter(Options{Version: "test-1", Started: time.Now(), DisableWeb: true})
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET / with web disabled = %d, want 404", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/problem+json") {
+		t.Errorf("content type = %q, want application/problem+json", ct)
+	}
+
+	health := httptest.NewRecorder()
+	handler.ServeHTTP(health, httptest.NewRequest(http.MethodGet, "/api/v1/health", nil))
+	if health.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/health with web disabled = %d, want 200", health.Code)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newTestRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("X-Frame-Options = %q, want DENY", got)
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'self'", "frame-ancestors 'none'", "object-src 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("Content-Security-Policy %q missing %q", csp, want)
+		}
+	}
+}
+
 func TestUnknownAPIRouteRequiresAuth(t *testing.T) {
 	env := newTestEnv(t, 5)
 	rec := env.anon().do(http.MethodGet, "/api/v1/nope", "")

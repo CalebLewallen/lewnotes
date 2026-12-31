@@ -1,0 +1,1 @@
+import{t as e}from"./COiEfhsA.js";import{t}from"./DICTw4ui.js";var n=e((e=>{var n=t();e.createRoot=n.createRoot,e.hydrateRoot=n.hydrateRoot}));export default n();

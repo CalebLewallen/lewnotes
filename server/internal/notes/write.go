@@ -175,6 +175,169 @@ type DirMoveResult struct {
 	Warnings       []string `json:"warnings,omitempty"`
 }
 
+// DirInfo is the conditional-write snapshot for one directory.
+type DirInfo struct {
+	Path string `json:"path"`
+	ETag string `json:"etag"`
+}
+
+// DirDeleteResult reports a soft-deleted directory and what it carried.
+type DirDeleteResult struct {
+	Deleted            bool     `json:"deleted"`
+	Path               string   `json:"path"`
+	TrashPath          string   `json:"trash_path"`
+	NotesDeleted       int      `json:"notes_deleted"`
+	WhiteboardsDeleted int      `json:"whiteboards_deleted"`
+	AttachmentsDeleted int      `json:"attachments_deleted"`
+	Warnings           []string `json:"warnings,omitempty"`
+}
+
+// DirInfo returns a directory's snapshot ETag for conditional deletes.
+func (s *Service) DirInfo(ctx context.Context, rel string) (DirInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return DirInfo{}, err
+	}
+	clean, err := CleanDirPath(rel)
+	if err != nil {
+		return DirInfo{}, err
+	}
+	info, err := s.vault.Stat(clean)
+	if errors.Is(err, fs.ErrNotExist) {
+		return DirInfo{}, ErrNotFound
+	}
+	if err != nil {
+		return DirInfo{}, err
+	}
+	if !info.IsDir() {
+		return DirInfo{}, fmt.Errorf("%w: %s is not a directory", ErrInvalidPath, clean)
+	}
+	etag, err := s.vault.Snapshot(clean)
+	if err != nil {
+		return DirInfo{}, err
+	}
+	return DirInfo{Path: clean, ETag: etag}, nil
+}
+
+// DeleteDir soft-deletes a directory after checking its snapshot ETag. Every
+// indexed note, whiteboard, and attachment under the folder is removed from
+// the index so the tree and searches match the filesystem immediately.
+func (s *Service) DeleteDir(ctx context.Context, rel, ifMatch string) (DirDeleteResult, error) {
+	if err := ctx.Err(); err != nil {
+		return DirDeleteResult{}, err
+	}
+	clean, err := CleanDirPath(rel)
+	if err != nil {
+		return DirDeleteResult{}, err
+	}
+	info, err := s.vault.Stat(clean)
+	if errors.Is(err, fs.ErrNotExist) {
+		return DirDeleteResult{}, ErrNotFound
+	}
+	if err != nil {
+		return DirDeleteResult{}, err
+	}
+	if !info.IsDir() {
+		return DirDeleteResult{}, fmt.Errorf("%w: %s is not a directory", ErrInvalidPath, clean)
+	}
+	etag, err := s.vault.Snapshot(clean)
+	if err != nil {
+		return DirDeleteResult{}, err
+	}
+	if err := CheckETag(ifMatch, etag); err != nil {
+		return DirDeleteResult{}, err
+	}
+
+	prefix := clean + "/"
+	allNotes, err := s.index.AllNotes(ctx)
+	if err != nil {
+		return DirDeleteResult{}, err
+	}
+	deletedNotes := make([]index.NoteRef, 0)
+	for _, note := range allNotes {
+		if strings.HasPrefix(note.Path, prefix) {
+			deletedNotes = append(deletedNotes, note)
+		}
+	}
+	allBoards, err := s.index.ListWhiteboards(ctx)
+	if err != nil {
+		return DirDeleteResult{}, err
+	}
+	deletedBoards := make([]index.WhiteboardRow, 0)
+	for _, board := range allBoards {
+		if strings.HasPrefix(board.Path, prefix) {
+			deletedBoards = append(deletedBoards, board)
+		}
+	}
+	allAttachments, err := s.index.ListAttachments(ctx)
+	if err != nil {
+		return DirDeleteResult{}, err
+	}
+	deletedAttachments := make([]index.AttachmentRow, 0)
+	for _, attachment := range allAttachments {
+		if strings.HasPrefix(attachment.Path, prefix) {
+			deletedAttachments = append(deletedAttachments, attachment)
+		}
+	}
+
+	trashPath, err := s.vault.MoveToTrash(clean)
+	if err != nil {
+		return DirDeleteResult{}, err
+	}
+	result := DirDeleteResult{
+		Deleted:            true,
+		Path:               clean,
+		TrashPath:          trashPath,
+		NotesDeleted:       len(deletedNotes),
+		WhiteboardsDeleted: len(deletedBoards),
+		AttachmentsDeleted: len(deletedAttachments),
+		Warnings:           []string{},
+	}
+	for _, note := range deletedNotes {
+		if err := s.index.DeleteNote(ctx, note.ID); err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("remove note index %s: %v", note.Path, err))
+			continue
+		}
+		if err := s.notifyRemoved(ctx, note.Path); err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("remove derived index for %s: %v", note.Path, err))
+		}
+	}
+	for _, board := range deletedBoards {
+		if err := s.index.DeleteWhiteboard(ctx, board.Path); err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("remove whiteboard index %s: %v", board.Path, err))
+		}
+	}
+	for _, attachment := range deletedAttachments {
+		if err := s.index.DeleteAttachment(ctx, attachment.Path); err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("remove attachment index %s: %v", attachment.Path, err))
+		}
+	}
+	s.reResolveLinks(ctx)
+	if s.events != nil {
+		origin := OriginFromContext(ctx)
+		for _, note := range deletedNotes {
+			s.events.Publish("note.deleted", map[string]any{
+				"id":     note.ID,
+				"path":   note.Path,
+				"trash":  trashPath,
+				"origin": origin,
+			})
+		}
+		for _, board := range deletedBoards {
+			s.events.Publish("whiteboard.updated", map[string]any{
+				"path":    board.Path,
+				"deleted": true,
+				"origin":  origin,
+			})
+		}
+		s.events.Publish("tree.changed", map[string]any{
+			"path":   clean,
+			"trash":  trashPath,
+			"origin": origin,
+		})
+	}
+	return result, nil
+}
+
 // CreateDir creates a directory inside the vault.
 func (s *Service) CreateDir(ctx context.Context, rel string) (string, error) {
 	clean, err := CleanDirPath(rel)
@@ -273,6 +436,10 @@ func (s *Service) MoveDir(ctx context.Context, rel, newRel string, rewrite bool)
 		}
 		if _, err := s.reindex(ctx, note.newPath, data, fresh); err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("reindex %s: %v", note.newPath, err))
+			continue
+		}
+		if err := s.notifyRemoved(ctx, note.oldPath); err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("reindex derived data for %s: %v", note.oldPath, err))
 		}
 	}
 
@@ -324,6 +491,48 @@ func (s *Service) MoveDir(ctx context.Context, rel, newRel string, rewrite bool)
 	s.reResolveLinks(ctx)
 	s.publishTreeChange(ctx, oldClean, newClean)
 	return result, nil
+}
+
+// RewriteInboundLinks rewrites wikilinks in every note that point at oldPath.
+// It is used when a non-note file (for example a whiteboard) moves.
+func (s *Service) RewriteInboundLinks(ctx context.Context, oldPath, newPath string, oldBaseUnique, newBaseUnique bool) (int, []string) {
+	warnings := []string{}
+	refs, err := s.index.AllNotes(ctx)
+	if err != nil {
+		return 0, []string{"list notes for link rewrite: " + err.Error()}
+	}
+	rewritten := 0
+	for _, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			warnings = append(warnings, "link rewrite: "+err.Error())
+			break
+		}
+		data, info, err := s.readFile(ref.Path)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("read %s: %v", ref.Path, err))
+			continue
+		}
+		updated, changed := RewriteLinkTargets(data, oldPath, newPath, oldBaseUnique, newBaseUnique)
+		if !changed {
+			continue
+		}
+		if err := s.vault.WriteAtomic(ref.Path, updated, info.Mode().Perm()); err != nil {
+			warnings = append(warnings, fmt.Sprintf("rewrite %s: %v", ref.Path, err))
+			continue
+		}
+		fresh, err := s.vault.Stat(ref.Path)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("stat %s: %v", ref.Path, err))
+			continue
+		}
+		if _, err := s.reindex(ctx, ref.Path, updated, fresh); err != nil {
+			warnings = append(warnings, fmt.Sprintf("reindex %s: %v", ref.Path, err))
+			continue
+		}
+		rewritten++
+	}
+	s.reResolveLinks(ctx)
+	return rewritten, warnings
 }
 
 func (s *Service) publishTreeChange(ctx context.Context, pathValue, newPath string) {
@@ -410,6 +619,9 @@ func (s *Service) Move(ctx context.Context, id, newPath string, rewrite bool) (M
 	if err := s.index.UpsertNote(ctx, row); err != nil {
 		return MoveResult{}, err
 	}
+	if err := s.notifyMoved(ctx, oldPath, clean, data); err != nil {
+		return MoveResult{}, err
+	}
 
 	result := MoveResult{Moved: true, Warnings: []string{}}
 	if rewrite {
@@ -486,6 +698,9 @@ func (s *Service) Delete(ctx context.Context, id, ifMatch string) (DeleteResult,
 	if err := s.index.DeleteNote(ctx, row.ID); err != nil {
 		return DeleteResult{}, err
 	}
+	if err := s.notifyRemoved(ctx, row.Path); err != nil {
+		return DeleteResult{}, err
+	}
 	s.reResolveLinks(ctx)
 	if s.events != nil {
 		s.events.Publish("note.deleted", map[string]any{
@@ -503,6 +718,7 @@ type TreeNode struct {
 	Name     string     `json:"name"`
 	Path     string     `json:"path"`
 	Type     string     `json:"type"`
+	Todo     bool       `json:"todo,omitempty"`
 	ID       string     `json:"id,omitempty"`
 	Size     int64      `json:"size,omitempty"`
 	ModTime  string     `json:"modified,omitempty"`
@@ -572,6 +788,9 @@ func (s *Service) Tree(ctx context.Context, rel string, depth int) ([]TreeNode, 
 		} else {
 			node.Type = fileType(entry.Name)
 			node.ID = ids[childPath]
+			if node.Type == "note" && s.todoMatcher != nil && s.todoMatcher(childPath) {
+				node.Todo = true
+			}
 		}
 		nodes = append(nodes, node)
 	}
@@ -626,10 +845,14 @@ func basenameCountExcluding(notes []index.NoteRef, base, id string) int {
 
 // CheckIfMatch compares an If-Match header against the content's ETag.
 func CheckIfMatch(ifMatch string, data []byte) error {
+	return CheckETag(ifMatch, ETag(data))
+}
+
+// CheckETag compares an If-Match header against an already-computed ETag.
+func CheckETag(ifMatch, current string) error {
 	if strings.TrimSpace(ifMatch) == "" {
 		return ErrPreconditionRequired
 	}
-	current := ETag(data)
 	for _, candidate := range strings.Split(ifMatch, ",") {
 		candidate = strings.TrimSpace(candidate)
 		if candidate == "*" {
@@ -646,12 +869,22 @@ func CheckIfMatch(ifMatch string, data []byte) error {
 
 // RewriteLinkTargets rewrites wikilink targets in content that point at oldPath.
 // Bare basename links are only touched when the old basename was unique, and
-// they become a full path when the new basename is not unique.
+// they become a full path when the new basename is not unique. Non-markdown
+// targets keep their extension so embeds (for example .excalidraw) still work.
 func RewriteLinkTargets(content []byte, oldPath, newPath string, oldBaseUnique, newBaseUnique bool) ([]byte, bool) {
-	oldNoExt := strings.TrimSuffix(oldPath, path.Ext(oldPath))
-	newNoExt := strings.TrimSuffix(newPath, path.Ext(newPath))
+	oldExt := path.Ext(oldPath)
+	newExt := path.Ext(newPath)
+	oldNoExt := strings.TrimSuffix(oldPath, oldExt)
+	newNoExt := strings.TrimSuffix(newPath, newExt)
 	oldBaseNoExt := path.Base(oldNoExt)
 	newBaseNoExt := path.Base(newNoExt)
+	preserveExt := !strings.EqualFold(oldExt, ".md")
+	baseReplacement := newBaseNoExt
+	noExtReplacement := newNoExt
+	if preserveExt {
+		baseReplacement = newBaseNoExt + newExt
+		noExtReplacement = newNoExt + newExt
+	}
 
 	type form struct {
 		old      string
@@ -675,17 +908,17 @@ func RewriteLinkTargets(content []byte, oldPath, newPath string, oldBaseUnique, 
 	add(oldPath, newPath, false)
 	// A root-level note's path and basename are the same string; the bare
 	// rule must win so [[Note]] stays bare instead of gaining a path.
-	add(oldNoExt, newNoExt, strings.Contains(oldNoExt, "/"))
+	add(oldNoExt, noExtReplacement, strings.Contains(oldNoExt, "/"))
 	if !strings.Contains(oldNoExt, "/") {
-		forms[len(forms)-1].new = newBaseNoExt
+		forms[len(forms)-1].new = baseReplacement
 		forms[len(forms)-1].requires = true
 	}
-	add(oldBaseNoExt+path.Ext(oldPath), newBaseNoExt, true)
-	add(oldBaseNoExt, newBaseNoExt, true)
+	add(oldBaseNoExt+oldExt, baseReplacement, true)
+	add(oldBaseNoExt, baseReplacement, true)
 	if !newBaseUnique {
 		for i := range forms {
 			if forms[i].requires {
-				forms[i].new = newNoExt
+				forms[i].new = noExtReplacement
 			}
 		}
 	}

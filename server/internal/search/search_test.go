@@ -34,19 +34,68 @@ func TestParseFiltersAndText(t *testing.T) {
 	}
 }
 
+func TestTodoFilters(t *testing.T) {
+	q, err := Parse(`fix sink todo:open -todo:done project:+home -project:work context:@errands -context:computer path:todos/`)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if !q.TodoMode() {
+		t.Error("TodoMode() = false, want true")
+	}
+	if !reflect.DeepEqual(q.Text, []string{"fix", "sink"}) {
+		t.Errorf("Text = %#v", q.Text)
+	}
+	if !reflect.DeepEqual(q.Todo, []string{"open"}) || !reflect.DeepEqual(q.NegTodo, []string{"done"}) {
+		t.Errorf("todo = %#v / %#v", q.Todo, q.NegTodo)
+	}
+	if !reflect.DeepEqual(q.Projects, []string{"home"}) || !reflect.DeepEqual(q.NegProjects, []string{"work"}) {
+		t.Errorf("projects = %#v / %#v", q.Projects, q.NegProjects)
+	}
+	if !reflect.DeepEqual(q.Contexts, []string{"errands"}) || !reflect.DeepEqual(q.NegContexts, []string{"computer"}) {
+		t.Errorf("contexts = %#v / %#v", q.Contexts, q.NegContexts)
+	}
+	if !reflect.DeepEqual(q.Paths, []string{"todos/"}) {
+		t.Errorf("Paths = %#v", q.Paths)
+	}
+
+	notes, err := Parse(`garden tag:home`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notes.TodoMode() {
+		t.Error("TodoMode() = true for a note query")
+	}
+}
+
 func TestParseErrors(t *testing.T) {
 	for _, input := range []string{
 		"tag:",
 		"is:resolved",
 		"has:attachment",
-		"todo:open",
-		"project:home",
+		"todo:later",
+		"project:",
+		"context:",
+		`project:"two words"`,
 		"unknown:value",
 		"-lonely",
 	} {
 		if _, err := Parse(input); err == nil {
 			t.Errorf("Parse(%q) error = nil, want error", input)
 		}
+	}
+}
+
+func TestSubstringTerms(t *testing.T) {
+	q, err := Parse(`kitchen "deep sink" -"old plan"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	positive, negative := q.SubstringTerms()
+	if !reflect.DeepEqual(positive, []string{"kitchen", "deep sink"}) {
+		t.Errorf("positive terms = %#v", positive)
+	}
+	if !reflect.DeepEqual(negative, []string{"old plan"}) {
+		t.Errorf("negative terms = %#v", negative)
 	}
 }
 

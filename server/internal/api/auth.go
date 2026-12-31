@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/caleblewallen/lewnotes/server/internal/auth"
 )
@@ -22,11 +24,12 @@ type tokenIdentity struct {
 }
 
 type authResponse struct {
-	Username     string         `json:"username"`
-	Auth         string         `json:"auth"`
-	CSRFToken    string         `json:"csrf_token,omitempty"`
-	InstanceName string         `json:"instance_name,omitempty"`
-	Token        *tokenIdentity `json:"token,omitempty"`
+	Username     string               `json:"username"`
+	Auth         string               `json:"auth"`
+	CSRFToken    string               `json:"csrf_token,omitempty"`
+	InstanceName string               `json:"instance_name,omitempty"`
+	Token        *tokenIdentity       `json:"token,omitempty"`
+	DeviceToken  *issuedTokenResponse `json:"device_token,omitempty"`
 }
 
 func handleAuthStatus(opts Options) http.HandlerFunc {
@@ -73,10 +76,31 @@ func handleSetup(opts Options) http.HandlerFunc {
 		var req struct {
 			Password     string `json:"password"`
 			InstanceName string `json:"instance_name"`
+			DeviceName   string `json:"device_name"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeProblem(w, r, http.StatusBadRequest, "invalid_body", `Request body must be JSON like {"password":"…","instance_name":"home"}.`)
 			return
+		}
+
+		// Headless setup can mint its first device token in the same request.
+		// Validate everything we can before creating the owner, since setup is
+		// one-shot and a partial failure would leave the instance configured but
+		// unreachable from the CLI.
+		deviceName := strings.TrimSpace(req.DeviceName)
+		if deviceName != "" && utf8.RuneCountInString(deviceName) > 100 {
+			writeProblem(w, r, http.StatusBadRequest, "invalid_token_name", "Token name must be 1-100 characters.")
+			return
+		}
+		origin := ""
+		if deviceName != "" {
+			var err error
+			origin, _, err = effectivePublicURL(r, opts)
+			if err != nil {
+				opts.Logger.Error("resolve public URL for setup", "error", err)
+				writeProblem(w, r, http.StatusInternalServerError, "setup_failed", "Could not determine this server's public URL.")
+				return
+			}
 		}
 
 		session, user, err := opts.Auth.Setup(r.Context(), req.Password, req.InstanceName, requestMeta(r, opts))
@@ -87,10 +111,24 @@ func handleSetup(opts Options) http.HandlerFunc {
 		case isPasswordPolicyError(err):
 			writeProblem(w, r, http.StatusBadRequest, "weak_password", err.Error())
 			return
+		case errors.Is(err, auth.ErrInvalidInstanceName):
+			writeProblem(w, r, http.StatusBadRequest, "invalid_instance_name", err.Error())
+			return
 		case err != nil:
 			opts.Logger.Error("setup failed", "error", err)
 			writeProblem(w, r, http.StatusInternalServerError, "setup_failed", "Could not create the owner account.")
 			return
+		}
+
+		var deviceToken *issuedTokenResponse
+		if deviceName != "" {
+			issued, err := opts.Auth.CreateToken(r.Context(), user.ID, deviceName, origin, r.UserAgent())
+			if err != nil {
+				opts.Logger.Error("create setup device token failed", "error", err)
+				writeProblem(w, r, http.StatusInternalServerError, "setup_failed", "The owner was created, but the device token could not be issued.")
+				return
+			}
+			deviceToken = &issuedTokenResponse{Token: issued.Raw, tokenView: viewOfToken(issued.Record)}
 		}
 
 		opts.Auth.SetSessionCookies(w, session)
@@ -100,6 +138,7 @@ func handleSetup(opts Options) http.HandlerFunc {
 			Auth:         "session",
 			CSRFToken:    session.CSRF,
 			InstanceName: user.InstanceName,
+			DeviceToken:  deviceToken,
 		})
 	}
 }

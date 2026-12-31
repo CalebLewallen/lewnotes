@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "data": [
+    {
+      "path": "attachments/notes/kitchen/Kitchen Sketch.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "size": 24,
+      "mime": "image/png",
+      "orphaned": true
+    }
+  ],
+  "warnings": []
+}
