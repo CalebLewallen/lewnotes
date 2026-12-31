@@ -1,11 +1,31 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+const googleApiKeyPattern = /AIza[0-9A-Za-z_-]{35}/g;
+
+// Excalidraw ships its public Firebase web config in the npm bundle. lewnotes
+// never uses Excalidraw's hosted collaboration, and the literal in committed
+// build output trips secret scanning, so strip it from the built chunks.
+function stripBundledGoogleApiKeys(): Plugin {
+	return {
+		name: 'strip-bundled-google-api-keys',
+		apply: 'build',
+		generateBundle(_options, bundle) {
+			for (const output of Object.values(bundle)) {
+				if (output.type === 'chunk') {
+					output.code = output.code.replace(googleApiKeyPattern, '');
+				}
+			}
+		}
+	};
+}
 
 export default defineConfig({
 	plugins: [
 		tailwindcss(),
+		stripBundledGoogleApiKeys(),
 		sveltekit({
 			alias: {
 				'$lib': 'src/lib'
