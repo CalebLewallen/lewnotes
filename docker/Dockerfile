@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Build the SvelteKit SPA from source so the image never ships a stale embed.
-FROM node:22-alpine AS web
+FROM node:26-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN npm ci --no-audit --no-fund

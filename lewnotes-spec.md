@@ -757,7 +757,7 @@ Initial skills: `lewnotes-cli` (shipped with the binary), `lewnotes-vault-format
 
 ### 15.1 Container
 
-- Multi-stage Dockerfile: `node:22` builds the SPA from `web/` → `golang:1.26` builds `lewnotes-core` with that fresh web dist embedded → runtime `gcr.io/distroless/static-debian12:nonroot`.
+- Multi-stage Dockerfile: `node:26` builds the SPA from `web/` → `golang:1.26` builds `lewnotes-core` with that fresh web dist embedded → runtime `gcr.io/distroless/static-debian12:nonroot`.
 - Runs as non-root (`UID 65532`); `/data` volume holds vault + DB; `/data` must be writable.
 - Seeded env: `LEWNOTES_VAULT=/data/vault`, `LEWNOTES_DATA_DIR=/data`, `LEWNOTES_LISTEN=:8080`, `LEWNOTES_WEB=true`.
 - `HEALTHCHECK` hits `/api/v1/health`. Images publish multi-arch (`linux/amd64`, `linux/arm64`) to GHCR as `latest` and `vX.Y.Z`.

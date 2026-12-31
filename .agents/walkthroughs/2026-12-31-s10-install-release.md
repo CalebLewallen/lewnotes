@@ -6,7 +6,7 @@
 ## What changed
 
 - **Single container, built from source.** `docker/Dockerfile` now uses a
-  multi-stage `node:22 → golang:1.26 → distroless` build: it runs `npm ci` and
+  multi-stage `node:26 → golang:1.26 → distroless` build: it runs `npm ci` and
   `npm run build` from `web/`, copies the fresh static output over
   `server/internal/webui/dist`, and cross-compiles a static `lewnotes-core`.
   `.dockerignore` keeps local data, node_modules, and the checked-in dist out of
