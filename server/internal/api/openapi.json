@@ -1318,7 +1318,8 @@
                         },
                         "frontmatter": {
                           "type": "object",
-                          "additionalProperties": true
+                          "additionalProperties": true,
+                          "description": "Set or update frontmatter keys; a null value removes the key."
                         }
                       }
                     }

@@ -96,6 +96,23 @@ describe('todo API wrappers', () => {
 	});
 });
 
+describe('project API wrappers', () => {
+	it('creates a project hub with frontmatter', async () => {
+		const { fetchFn, calls } = fakeFetch({ id: 'p1', path: 'inbox/projects/Kitchen.md' }, 201);
+		await api.createNote(fetchFn, {
+			path: 'inbox/projects/Kitchen.md',
+			content: '# Kitchen\n',
+			frontmatter: { project: 'kitchen', title: 'Kitchen' }
+		});
+		expect(calls[0].init.method).toBe('POST');
+		expect(JSON.parse(String(calls[0].init.body))).toEqual({
+			path: 'inbox/projects/Kitchen.md',
+			content: '# Kitchen\n',
+			frontmatter: { project: 'kitchen', title: 'Kitchen' }
+		});
+	});
+});
+
 describe('whiteboard API wrappers', () => {
 	it('fetches a raw scene with its ETag and updates with If-Match', async () => {
 		const scene = { type: 'excalidraw' as const, elements: [{ id: 'a', type: 'rectangle' }] };

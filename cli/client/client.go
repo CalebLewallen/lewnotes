@@ -150,14 +150,16 @@ type NoteList struct {
 
 // CreateNoteInput is the body of POST /api/v1/notes.
 type CreateNoteInput struct {
-	Path    string `json:"path"`
-	Content string `json:"content,omitempty"`
+	Path        string         `json:"path"`
+	Content     string         `json:"content,omitempty"`
+	Frontmatter map[string]any `json:"frontmatter,omitempty"`
 }
 
 // PatchOp is one cheap edit accepted by PATCH /api/v1/notes/{id}.
 type PatchOp struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Type        string         `json:"type"`
+	Text        string         `json:"text,omitempty"`
+	Frontmatter map[string]any `json:"frontmatter,omitempty"`
 }
 
 // MoveResult mirrors POST /api/v1/notes/{id}/move.

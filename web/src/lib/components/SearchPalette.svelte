@@ -165,6 +165,20 @@
 			run: openTodos
 		},
 		{
+			id: 'projects',
+			label: 'Projects',
+			description: 'Open project hubs and their tasks.',
+			keywords: 'brief hub',
+			run: openProjects
+		},
+		{
+			id: 'new-project',
+			label: 'New project hub',
+			description: 'Create a project hub note with a project key.',
+			keywords: 'create add brief hub',
+			run: newProjectHub
+		},
+		{
 			id: 'sign-out',
 			label: 'Sign out',
 			description: 'End this session.',
@@ -431,6 +445,16 @@
 	function openTodos(): void {
 		open = false;
 		void goto('/todos');
+	}
+
+	function openProjects(): void {
+		open = false;
+		void goto('/projects');
+	}
+
+	function newProjectHub(): void {
+		open = false;
+		void goto('/projects?new=1');
 	}
 
 	function openTrash(): void {

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import BriefcaseIcon from '@lucide/svelte/icons/briefcase';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
@@ -794,6 +795,15 @@
 			>
 				<ListTodoIcon class="size-3.5" />
 				<span>Todos</span>
+			</Button>
+			<Button
+				href="/projects"
+				variant={page.url.pathname === '/projects' ? 'secondary' : 'ghost'}
+				class="h-8 w-full justify-start gap-2 px-2.5 text-xs font-normal"
+				aria-current={page.url.pathname === '/projects' ? 'page' : undefined}
+			>
+				<BriefcaseIcon class="size-3.5" />
+				<span>Projects</span>
 			</Button>
 			<Button
 				href="/trash"

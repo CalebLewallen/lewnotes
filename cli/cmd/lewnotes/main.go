@@ -172,6 +172,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runBoardRemove(a, commandArgs)
 	case "project list":
 		return runProjectList(a, commandArgs)
+	case "project new":
+		return runProjectNew(a, commandArgs)
+	case "project mark":
+		return runProjectMark(a, commandArgs)
+	case "project unmark":
+		return runProjectUnmark(a, commandArgs)
 	case "todo list":
 		return runTodoList(a, commandArgs)
 	case "todo add":

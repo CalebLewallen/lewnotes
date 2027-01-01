@@ -139,18 +139,25 @@ func (s *Service) Patch(ctx context.Context, id, ifMatch string, ops []PatchOp) 
 				frontmatter = map[string]any{}
 			}
 			for key, value := range op.Frontmatter {
+				if value == nil {
+					delete(frontmatter, key)
+					continue
+				}
 				frontmatter[key] = value
 			}
-			encoded, err := yaml.Marshal(frontmatter)
-			if err != nil {
-				return Note{}, fmt.Errorf("%w: %v", ErrInvalidNote, err)
+			if len(frontmatter) == 0 {
+				prefix = nil
+			} else {
+				encoded, err := yaml.Marshal(frontmatter)
+				if err != nil {
+					return Note{}, fmt.Errorf("%w: %v", ErrInvalidNote, err)
+				}
+				prefix = []byte("---\n" + string(encoded) + "---\n")
 			}
-			prefix = []byte("---\n" + string(encoded) + "---\n")
-			body = append([]byte(nil), doc.Body...)
 		default:
 			return Note{}, fmt.Errorf("%w: unknown op %q", ErrInvalidNote, op.Type)
 		}
-		if op.Type != "replace_range" && op.Type != "set_frontmatter" {
+		if op.Type != "replace_range" {
 			content = append(append([]byte(nil), prefix...), body...)
 		}
 	}

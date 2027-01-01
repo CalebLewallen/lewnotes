@@ -852,7 +852,7 @@
       },
       {
         "name": "project",
-        "summary": "List project notes and their todo counts.",
+        "summary": "Create, mark, unmark, and list project hub notes.",
         "mutating": false,
         "children": [
           {
@@ -871,6 +871,110 @@
               "lewnotes project list --json"
             ],
             "mutating": false
+          },
+          {
+            "name": "new",
+            "summary": "Create a project hub note with project: \u003ckey\u003e frontmatter and a starter brief.",
+            "usage": "lewnotes project new \u003ctitle\u003e [--key KEY] [--folder DIR] [--path PATH] [--body TEXT] [--stdin] [--json]",
+            "args": [
+              {
+                "name": "title",
+                "description": "Hub title; used for the filename and default project key.",
+                "required": true
+              }
+            ],
+            "flags": [
+              {
+                "name": "--key",
+                "type": "string",
+                "description": "Project key used by +key todo tokens; defaults to a lowercase slug of the title."
+              },
+              {
+                "name": "--folder",
+                "type": "string",
+                "default": "projects",
+                "description": "Folder inside the inbox. Relative paths are under inbox/."
+              },
+              {
+                "name": "--path",
+                "type": "string",
+                "description": "Exact note path; must be inside inbox/."
+              },
+              {
+                "name": "--body",
+                "type": "string",
+                "description": "Hub body, replacing the default brief template."
+              },
+              {
+                "name": "--stdin",
+                "type": "bool",
+                "default": "false",
+                "description": "Read the hub body from stdin."
+              }
+            ],
+            "output": [
+              "id",
+              "path",
+              "title",
+              "etag",
+              "frontmatter"
+            ],
+            "examples": [
+              "lewnotes project new 'Kitchen Renovation' --json",
+              "lewnotes project new Garden --key garden --folder projects --json"
+            ],
+            "mutating": true
+          },
+          {
+            "name": "mark",
+            "summary": "Mark an existing note as a project hub by setting frontmatter project: \u003ckey\u003e.",
+            "usage": "lewnotes project mark \u003cref\u003e \u003ckey\u003e [--json]",
+            "args": [
+              {
+                "name": "ref",
+                "description": "Note reference.",
+                "required": true
+              },
+              {
+                "name": "key",
+                "description": "Project key used by +key todo tokens.",
+                "required": true
+              }
+            ],
+            "output": [
+              "id",
+              "path",
+              "title",
+              "etag",
+              "frontmatter"
+            ],
+            "examples": [
+              "lewnotes project mark 'Existing brief' kitchen --json"
+            ],
+            "mutating": true
+          },
+          {
+            "name": "unmark",
+            "summary": "Remove the project role from a note.",
+            "usage": "lewnotes project unmark \u003cref\u003e [--json]",
+            "args": [
+              {
+                "name": "ref",
+                "description": "Note reference.",
+                "required": true
+              }
+            ],
+            "output": [
+              "id",
+              "path",
+              "title",
+              "etag",
+              "frontmatter"
+            ],
+            "examples": [
+              "lewnotes project unmark 'Existing brief' --json"
+            ],
+            "mutating": true
           }
         ]
       },

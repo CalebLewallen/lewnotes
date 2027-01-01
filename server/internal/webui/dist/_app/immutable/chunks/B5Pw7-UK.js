@@ -1,0 +1,1 @@
+export{r as html}from"./BCo5I2LE.js";

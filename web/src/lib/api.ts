@@ -87,6 +87,7 @@ export interface TreeResponse {
 export interface CreateNoteInput {
 	path: string;
 	content?: string;
+	frontmatter?: Record<string, unknown>;
 }
 
 export interface MoveResult {
@@ -489,7 +490,14 @@ export const api = {
 	createNote(fetchFn: FetchFn, input: CreateNoteInput) {
 		return request<Note>(
 			'/api/v1/notes',
-			{ method: 'POST', body: JSON.stringify({ path: input.path, content: input.content ?? '' }) },
+			{
+				method: 'POST',
+				body: JSON.stringify({
+					path: input.path,
+					content: input.content ?? '',
+					...(input.frontmatter ? { frontmatter: input.frontmatter } : {})
+				})
+			},
 			fetchFn
 		);
 	},

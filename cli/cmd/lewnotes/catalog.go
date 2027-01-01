@@ -418,7 +418,7 @@ var catalog = []CommandInfo{
 	},
 	{
 		Name:    "project",
-		Summary: "List project notes and their todo counts.",
+		Summary: "Create, mark, unmark, and list project hub notes.",
 		Children: []CommandInfo{
 			{
 				Name:     "list",
@@ -426,6 +426,46 @@ var catalog = []CommandInfo{
 				Usage:    "lewnotes project list [--json[=lines]]",
 				Output:   []string{"key", "id", "path", "title", "open", "done"},
 				Examples: []string{"lewnotes project list --json"},
+			},
+			{
+				Name:    "new",
+				Summary: "Create a project hub note with project: <key> frontmatter and a starter brief.",
+				Usage:   "lewnotes project new <title> [--key KEY] [--folder DIR] [--path PATH] [--body TEXT] [--stdin] [--json]",
+				Args:    []ArgInfo{{Name: "title", Description: "Hub title; used for the filename and default project key.", Required: true}},
+				Flags: []FlagInfo{
+					{Name: "--key", Type: "string", Description: "Project key used by +key todo tokens; defaults to a lowercase slug of the title."},
+					{Name: "--folder", Type: "string", Default: "projects", Description: "Folder inside the inbox. Relative paths are under inbox/."},
+					{Name: "--path", Type: "string", Description: "Exact note path; must be inside inbox/."},
+					{Name: "--body", Type: "string", Description: "Hub body, replacing the default brief template."},
+					{Name: "--stdin", Type: "bool", Default: "false", Description: "Read the hub body from stdin."},
+				},
+				Output:   []string{"id", "path", "title", "etag", "frontmatter"},
+				Mutating: true,
+				Examples: []string{
+					"lewnotes project new 'Kitchen Renovation' --json",
+					"lewnotes project new Garden --key garden --folder projects --json",
+				},
+			},
+			{
+				Name:    "mark",
+				Summary: "Mark an existing note as a project hub by setting frontmatter project: <key>.",
+				Usage:   "lewnotes project mark <ref> <key> [--json]",
+				Args: []ArgInfo{
+					{Name: "ref", Description: "Note reference.", Required: true},
+					{Name: "key", Description: "Project key used by +key todo tokens.", Required: true},
+				},
+				Output:   []string{"id", "path", "title", "etag", "frontmatter"},
+				Mutating: true,
+				Examples: []string{"lewnotes project mark 'Existing brief' kitchen --json"},
+			},
+			{
+				Name:     "unmark",
+				Summary:  "Remove the project role from a note.",
+				Usage:    "lewnotes project unmark <ref> [--json]",
+				Args:     []ArgInfo{{Name: "ref", Description: "Note reference.", Required: true}},
+				Output:   []string{"id", "path", "title", "etag", "frontmatter"},
+				Mutating: true,
+				Examples: []string{"lewnotes project unmark 'Existing brief' --json"},
 			},
 		},
 	},

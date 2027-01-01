@@ -510,10 +510,14 @@ func (f *fakeServer) createNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := fmt.Sprintf("01ARZ3NDEKTSV4RRFFQ69G5F%02d", len(f.notes))
+	frontmatter := map[string]any{"id": id}
+	for key, value := range input.Frontmatter {
+		frontmatter[key] = value
+	}
 	note := &client.Note{
 		ID: id, Path: input.Path, Title: strings.TrimSuffix(filepath.Base(input.Path), ".md"),
 		ETag: `"etag-new"`, Size: int64(len(input.Content)), UpdatedAt: "2026-11-21T12:00:00Z",
-		Tags: []string{}, Frontmatter: map[string]any{"id": id}, Content: input.Content, Body: input.Content,
+		Tags: []string{}, Frontmatter: frontmatter, Content: input.Content, Body: input.Content,
 		Links: []client.Link{}, Backlinks: []client.Backlink{},
 	}
 	f.notes[input.Path] = note
@@ -591,9 +595,21 @@ func (f *fakeServer) noteAction(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			for _, op := range req.Ops {
-				if op.Type == "append" {
+				switch op.Type {
+				case "append":
 					note.Content += op.Text
 					note.Body += op.Text
+				case "set_frontmatter":
+					if note.Frontmatter == nil {
+						note.Frontmatter = map[string]any{}
+					}
+					for key, value := range op.Frontmatter {
+						if value == nil {
+							delete(note.Frontmatter, key)
+							continue
+						}
+						note.Frontmatter[key] = value
+					}
 				}
 			}
 		}
@@ -1080,6 +1096,64 @@ func TestNoteNewLivesInInbox(t *testing.T) {
 			t.Fatal("a note outside the inbox was created")
 		}
 	})
+}
+
+func TestProjectHubCLIFlow(t *testing.T) {
+	f := newFakeServer(t)
+	cfgPath := writeConfig(t, f)
+
+	stdout, stderr, code := runCLI(t, "project", "new", "Kitchen Renovation", "--json", "--config", cfgPath)
+	if code != 0 {
+		t.Fatalf("project new exit = %d, stderr = %s, stdout = %s", code, stderr, stdout)
+	}
+	created := envelopeData[client.Note](t, stdout)
+	if created.Path != "inbox/projects/Kitchen Renovation.md" {
+		t.Errorf("created path = %q", created.Path)
+	}
+	if created.Frontmatter["project"] != "kitchen-renovation" {
+		t.Errorf("project frontmatter = %v", created.Frontmatter["project"])
+	}
+	if !strings.Contains(created.Content, "## Brief") || !strings.Contains(created.Content, "+kitchen-renovation") {
+		t.Errorf("hub template = %q", created.Content)
+	}
+
+	stdout, stderr, code = runCLI(t, "project", "new", "Garden", "--key", "+Garden", "--folder", "plans",
+		"--body", "# Garden\n", "--json", "--config", cfgPath)
+	if code != 0 {
+		t.Fatalf("project new custom exit = %d, stderr = %s, stdout = %s", code, stderr, stdout)
+	}
+	custom := envelopeData[client.Note](t, stdout)
+	if custom.Path != "inbox/plans/Garden.md" || custom.Frontmatter["project"] != "garden" {
+		t.Errorf("custom hub = %+v", custom)
+	}
+	if custom.Content != "# Garden\n" {
+		t.Errorf("custom content = %q", custom.Content)
+	}
+
+	stdout, stderr, code = runCLI(t, "project", "mark", "Kitchen Renovation", "Kitchen", "--json", "--config", cfgPath)
+	if code != 0 {
+		t.Fatalf("project mark exit = %d, stderr = %s, stdout = %s", code, stderr, stdout)
+	}
+	marked := envelopeData[client.Note](t, stdout)
+	if marked.Frontmatter["project"] != "kitchen" {
+		t.Errorf("marked frontmatter = %v", marked.Frontmatter)
+	}
+
+	stdout, stderr, code = runCLI(t, "project", "unmark", "Kitchen Renovation", "--json", "--config", cfgPath)
+	if code != 0 {
+		t.Fatalf("project unmark exit = %d, stderr = %s, stdout = %s", code, stderr, stdout)
+	}
+	unmarked := envelopeData[client.Note](t, stdout)
+	if _, ok := unmarked.Frontmatter["project"]; ok {
+		t.Errorf("unmark left project frontmatter = %v", unmarked.Frontmatter)
+	}
+
+	if _, _, code := runCLI(t, "project", "new", "Bad", "--key", "a b", "--json", "--config", cfgPath); code != 2 {
+		t.Errorf("bad key exit = %d, want 2", code)
+	}
+	if _, _, code := runCLI(t, "project", "mark", "Kitchen Renovation", "--json", "--config", cfgPath); code != 2 {
+		t.Errorf("missing mark key exit = %d, want 2", code)
+	}
 }
 
 func TestAuthFailureExitCode(t *testing.T) {

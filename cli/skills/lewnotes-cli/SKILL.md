@@ -1,6 +1,6 @@
 ---
 name: lewnotes-cli
-description: "Operate a lewnotes vault through the lewnotes CLI: search, read, write, move, and delete notes, link projects and task notes to todo.txt lines, upload/list/delete attachments, list/create/read/inspect/replace/move/delete Excalidraw whiteboards, and edit todos safely with JSON output and conflict checks."
+description: "Operate a lewnotes vault through the lewnotes CLI: search, read, write, move, and delete notes, create and mark project hub notes, link projects and task notes to todo.txt lines, upload/list/delete attachments, list/create/read/inspect/replace/move/delete Excalidraw whiteboards, and edit todos safely with JSON output and conflict checks."
 ---
 
 # lewnotes CLI
@@ -99,6 +99,38 @@ is mandatory and a stale one exits `5` without changing the file. Soft-delete wi
 `lewnotes board rm Kitchen --yes --json` (moved to `.lewnotes/trash`, returns
 `{deleted, trash_path}`); `--yes` is required when stdin is not a terminal.
 
+## Project hubs and context
+
+A **project hub** is a note whose frontmatter declares `project: <key>`. A
+todo's `+<key>` token resolves to that hub, and the hub body is the stable
+brief an agent should read first. Keep the hub as the entry point for project
+context: link decision and reference notes from it with wikilinks rather than
+copying context into every task.
+
+```bash
+lewnotes project new 'Kitchen Renovation' --json
+lewnotes project new Garden --key garden --folder projects --json
+lewnotes project mark 'Existing brief' kitchen --json
+lewnotes project unmark 'Existing brief' --json
+lewnotes project list --json
+```
+
+`project new` creates a hub inside `inbox/` (default folder `projects`) with
+`project: <key>` frontmatter and a starter template (Brief, Decisions,
+References, Tasks). `--key` overrides the key derived from the title;
+`--folder`/`--path` choose the location; `--body`/`--stdin` replace the
+template. `project mark` and `project unmark` set or remove `project:` on an
+existing note using `If-Match`; a stale ETag exits `5`. Keys are trimmed,
+lowercased, and must not contain whitespace (compare them without a leading
+`+`). The web UI's **Projects** page (`/projects`) lists hubs and can create one
+too.
+
+Recommended agent loop: read the hub with `note show <ref> --json`, follow its
+wikilinks and backlinks, read linked task notes via `todo list --project
+<key> --json`, and append decisions or status to the hub or a linked note
+instead of rewriting it. Use tags for cross-cutting facets across projects
+(e.g. `tag:decision`), not as the only project marker.
+
 ## Todos
 
 Todo files match `todos.globs` (default `todo.md` and `todos/**/*.md`). Lines
@@ -119,12 +151,11 @@ lewnotes todo contexts --json
 Always pass `--line-hash` from a fresh `todo list --json` when editing from an
 agent loop, and re-read after a conflict instead of retrying the stale write.
 
-A note becomes a project by adding `project: <key>` to its frontmatter; todo
-lines carrying `+<key>` resolve to that project note in `links.projects`. Use
-`--note <note-id-or-path>` on `todo add`/`todo edit` (or `--clear-note`) to link
-a task's long-form description note as `note:<ref>` metadata; todo JSON carries
-resolved `links.note`. `lewnotes project list --json` shows project notes with
-open/done counts. Unresolved links stay readable as `resolution: "unresolved"`.
+Todo lines carrying `+<key>` resolve to that project hub in `links.projects`.
+Use `--note <note-id-or-path>` on `todo add`/`todo edit` (or `--clear-note`) to
+link a task's long-form description note as `note:<ref>` metadata; todo JSON
+carries resolved `links.note`. Unresolved links stay readable as
+`resolution: "unresolved"`.
 
 `lewnotes search` accepts `todo:open|done|overdue`, `project:`, and `context:`
 filters (with `-` negation). Those queries return todo hits carrying `line`,
@@ -138,6 +169,9 @@ lewnotes search "todo:open project:home" --json
 lewnotes note show "Kitchen plan" --json
 printf 'Follow up Friday\n' | lewnotes note append "Kitchen plan" --stdin --json
 lewnotes note new "Trip ideas" --folder projects --body "# Trip ideas" --json
+lewnotes project new 'Kitchen Renovation' --json
+lewnotes project mark 'Existing brief' kitchen --json
+lewnotes project list --json
 lewnotes note mv "Trip ideas" projects/2027-trip.md --json
 lewnotes attach ./sketch.png --folder notes/kitchen --json
 lewnotes attach list --orphaned --json

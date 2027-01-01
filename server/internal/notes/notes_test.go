@@ -132,6 +132,46 @@ func TestCreateReadUpdateWithETag(t *testing.T) {
 	}
 }
 
+func TestPatchSetFrontmatter(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	note := mustCreate(t, f.svc, "inbox/Project.md", "# Project\n\nBody\n")
+
+	marked, err := f.svc.Patch(ctx, note.ID, note.ETag, []notes.PatchOp{{
+		Type:        "set_frontmatter",
+		Frontmatter: map[string]any{"project": "kitchen"},
+	}})
+	if err != nil {
+		t.Fatalf("Patch(set_frontmatter) error = %v", err)
+	}
+	if marked.Frontmatter["project"] != "kitchen" {
+		t.Errorf("project frontmatter = %v", marked.Frontmatter["project"])
+	}
+	if !strings.Contains(marked.Content, "project: kitchen") || !strings.Contains(marked.Content, "id: "+note.ID) {
+		t.Errorf("content after mark =\n%s", marked.Content)
+	}
+	if marked.Body != note.Body {
+		t.Errorf("body changed after frontmatter patch: %q != %q", marked.Body, note.Body)
+	}
+
+	cleared, err := f.svc.Patch(ctx, note.ID, marked.ETag, []notes.PatchOp{{
+		Type:        "set_frontmatter",
+		Frontmatter: map[string]any{"project": nil},
+	}})
+	if err != nil {
+		t.Fatalf("Patch(delete frontmatter) error = %v", err)
+	}
+	if _, ok := cleared.Frontmatter["project"]; ok {
+		t.Errorf("project frontmatter survived delete: %v", cleared.Frontmatter)
+	}
+	if strings.Contains(cleared.Content, "project:") || !strings.Contains(cleared.Content, "id: "+note.ID) {
+		t.Errorf("content after unmark =\n%s", cleared.Content)
+	}
+	if cleared.Body != note.Body {
+		t.Errorf("body changed after delete: %q != %q", cleared.Body, note.Body)
+	}
+}
+
 func TestWritesRejectOversizedNotes(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

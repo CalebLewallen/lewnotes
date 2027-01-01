@@ -643,6 +643,7 @@ The sidebar footer exposes these as a single **Settings** dialog with a vertical
 | `/` | Note list/tree + last-edited, quick capture box |
 | `/n/<path>` | Note view/edit: editor ⇄ preview, backlinks panel, tags, "move/rename" dialog, conflict banner on `412` |
 | `/todos` | Todo views: by project, context, priority, due; inline complete/toggle; mobile-friendly list |
+| `/projects` | Project hubs (`project: <key>` notes) with open/done counts and a "New project hub" dialog |
 | `/w/<path>` | Excalidraw editor; double-click the title or use Rename to move it |
 | `/search` | Full result page; also ⌘K palette overlay |
 | `/settings` | Devices/tokens, password change, instance info, index status/rescan |
@@ -694,6 +695,7 @@ lewnotes note rm <ref> [--purge]
 lewnotes note mv <ref> <new-path> [--no-rewrite-links]
 lewnotes note links <ref> | backlinks <ref>
 lewnotes search <query> [--limit] [--type note|todo|attachment]
+lewnotes project list | new <title> [--key] [--folder] [--body|--stdin] | mark <ref> <key> | unmark <ref>
 lewnotes todo list [--status] [--project] [--context] [--priority] [--due-before]
 lewnotes todo add <text> [--file todo.md] [--above]
 lewnotes todo done <file>:<line> [--line-hash]      # or interactive picker
