@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # Build the SvelteKit SPA from source so the image never ships a stale embed.
-FROM node:26-alpine AS web
+# Run the frontend build on the build platform; Vite's native tooling crashes
+# under QEMU when cross-building the arm64 image.
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN npm ci --no-audit --no-fund
@@ -9,7 +11,8 @@ COPY web/ ./
 RUN npm run build
 
 # Build stage: static binary, no CGO (SQLite driver is pure Go).
-FROM golang:1.26-alpine AS build
+# Cross-compile for the target platform instead of running Go under QEMU.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 WORKDIR /src
 ARG VERSION=dev
 ARG TARGETOS=linux
