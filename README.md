@@ -43,6 +43,8 @@ Then connect the CLI:
 lewnotes login https://notes.example.com
 ```
 
+Update the CLI in place with `lewnotes update` (preview with `lewnotes update --check --json`). It checks the authenticated server's version and feature list first: it warns when the server has breaking changes or features the CLI lacks, and warns (asking for confirmation, or requiring `--yes` non-interactively) before installing a CLI that is ahead of the server. Downloads are verified against the release `checksums.txt` before the executable is replaced.
+
 For a headless instance with no web UI (`LEWNOTES_WEB=false`), `lewnotes setup` creates the owner and stores the first device token, and `lewnotes token list|create|revoke` manages devices afterwards:
 
 ```bash

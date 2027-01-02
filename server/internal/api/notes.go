@@ -608,7 +608,8 @@ func handleMeta(opts Options) http.HandlerFunc {
 				"max_note_bytes":       notes.DefaultMaxBytes,
 				"max_whiteboard_bytes": boards.DefaultMaxBytes,
 			},
-			"features": []string{"notes", "wikilinks", "search", "tree", "directories", "attachments", "whiteboards", "todos", "trash", "sse"},
+			"features":      []string{"notes", "wikilinks", "search", "tree", "directories", "attachments", "whiteboards", "todos", "trash", "sse", "projects"},
+			"compatibility": compatibilityFor(opts),
 		})
 	}
 }

@@ -58,11 +58,28 @@ type Client struct {
 	HTTP    *http.Client
 }
 
+// Compatibility mirrors the compatibility block on health and meta.
+type Compatibility struct {
+	APIVersion      int      `json:"api_version"`
+	MinCLIVersion   string   `json:"min_cli_version,omitempty"`
+	BreakingChanges []string `json:"breaking_changes,omitempty"`
+}
+
 // Health mirrors GET /api/v1/health.
 type Health struct {
-	OK            bool    `json:"ok"`
-	Version       string  `json:"version"`
-	UptimeSeconds float64 `json:"uptime_seconds"`
+	OK            bool          `json:"ok"`
+	Version       string        `json:"version"`
+	UptimeSeconds float64       `json:"uptime_seconds"`
+	Compatibility Compatibility `json:"compatibility"`
+}
+
+// Meta mirrors GET /api/v1/meta.
+type Meta struct {
+	Version       string         `json:"version"`
+	InstanceName  string         `json:"instance_name,omitempty"`
+	Limits        map[string]any `json:"limits"`
+	Features      []string       `json:"features"`
+	Compatibility Compatibility  `json:"compatibility"`
 }
 
 // AuthStatus mirrors GET /api/v1/auth/status.
@@ -268,6 +285,13 @@ func New(baseURL string) *Client {
 func (c *Client) Health(ctx context.Context) (Health, error) {
 	var out Health
 	err := c.do(ctx, http.MethodGet, "/api/v1/health", nil, &out, nil)
+	return out, err
+}
+
+// Meta fetches instance capabilities, limits, and compatibility metadata.
+func (c *Client) Meta(ctx context.Context) (Meta, error) {
+	var out Meta
+	err := c.do(ctx, http.MethodGet, "/api/v1/meta", nil, &out, nil)
 	return out, err
 }
 

@@ -398,7 +398,7 @@ FTS5 tables use external content + triggers (or are rebuilt on scan) so note edi
 - Auth: cookie session (web) or `Authorization: Bearer <token>` (CLI/agents). Every route except `/api/v1/health`, `/api/v1/auth/setup` (pre-setup), `/api/v1/auth/login`, and the SPA shell requires auth.
 - OpenAPI 3.1 document is hand-written at `server/internal/api/openapi.json`, embedded and served at `/api/v1/openapi.json`. A Go test fails when a registered route is missing from it. Generated TS/Go clients are deferred to the CLI slice; the web client is a small typed wrapper.
 - Pagination: `?limit=&cursor=` for lists; `?limit=0` means ids only.
-- Capability discovery: `GET /api/v1/meta` → `{version, instance_name, limits:{max_note_bytes, max_whiteboard_bytes}, features:["notes","wikilinks","search","tree","directories","attachments","whiteboards","todos","sse"]}` so clients negotiate features instead of guessing. The feature list grows as slices land.
+- Capability discovery: `GET /api/v1/meta` → `{version, instance_name, limits:{max_note_bytes, max_whiteboard_bytes}, features:["notes","wikilinks","search","tree","directories","attachments","whiteboards","todos","trash","sse","projects"], compatibility:{api_version, min_cli_version, breaking_changes}}` so clients negotiate features instead of guessing. The feature list grows as slices land. The same `compatibility` block is public on `/api/v1/health` so a CLI can check server compatibility before authenticating; `min_cli_version`/`breaking_changes` are bumped with server releases that break older CLIs.
 
 ### 10.2 Notes
 
@@ -488,7 +488,7 @@ Unknown query parameters are rejected. Whiteboards are path-addressed (decision 
 | `POST` | `/index/rescan` | `{full:bool}` → starts background scan |
 | `GET` | `/index/status` | Progress, drift warnings, ambiguous links |
 | `GET` | `/events` | SSE (§10.8) |
-| `GET` | `/health` | `{ok, version, uptime}` (no auth, no data) |
+| `GET` | `/health` | `{ok, version, uptime, compatibility:{api_version, min_cli_version, breaking_changes?}}` (no auth, no data) |
 
 ### 10.8 SSE change events
 
@@ -685,6 +685,7 @@ Single binary `lewnotes`. Every command supports `--json`. A TUI is out of scope
 ```
 lewnotes setup [server] [--instance-name] [--device-name] [--password-stdin]
 lewnotes login | logout | whoami | config get|set
+lewnotes update [--check] [--yes]   # update the CLI; checks authenticated server compatibility first
 lewnotes token list | create <name> | revoke <id>
 lewnotes note list [--path-prefix] [--tag] [--sort] [--json]
 lewnotes note show <ref>            # ref = id, path, or [[wikilink]] text
@@ -831,7 +832,7 @@ allowed_origins = []
 
 ### 15.4 CLI installation and agent skills
 
-The CLI is distributed as static GitHub release archives (`linux`/`darwin`/`windows` on `amd64`/`arm64`) plus `checksums.txt`. `scripts/install.sh` is published with each release; it detects the platform, downloads and verifies the archive, installs `lewnotes` to `~/.local/bin` (or `--bin-dir`), and offers to install the embedded `lewnotes-cli` skill. The prompt is read through `/dev/tty` so `curl | sh` still works; non-interactive runs use `--agents LIST`, `--no-skills`, or `--yes`.
+The CLI is distributed as static GitHub release archives (`linux`/`darwin`/`windows` on `amd64`/`arm64`) plus `checksums.txt`. `scripts/install.sh` is published with each release; it detects the platform, downloads and verifies the archive, installs `lewnotes` to `~/.local/bin` (or `--bin-dir`), and offers to install the embedded `lewnotes-cli` skill. The prompt is read through `/dev/tty` so `curl | sh` still works; non-interactive runs use `--agents LIST`, `--no-skills`, or `--yes`. `lewnotes update` performs in-place CLI updates from the same release assets: it resolves the latest tag from the GitHub Releases `/latest` redirect (override with `LEWNOTES_UPDATE_BASE`), verifies the archive against `checksums.txt`, and replaces the executable atomically. Before installing, it checks the authenticated server's version, features, `min_cli_version`, and `breaking_changes`: it warns when the server has features the CLI lacks or has breaking changes requiring an upgrade, and warns/prompts (or requires `--yes` non-interactively) when the candidate CLI is ahead of the server or expects commands the server does not provide.
 
 Skill destinations follow current agent conventions: Claude uses `~/.claude/skills`, Antigravity uses `~/.gemini/config/skills`, Aider Desk uses `~/.aider-desk/skills`, and OpenAI/Codex, Freebuff, OpenCode, Pi, and other `.agents`-compatible tools share `~/.agents/skills`.
 

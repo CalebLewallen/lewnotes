@@ -48,11 +48,38 @@ type fakeServer struct {
 	etagCounter              int
 	setupRequired            bool
 	lastSetupDeviceName      string
+	serverVersion            string
+	metaFeatures             []string
+	minCLIVersion            string
+	breakingChanges          []string
+}
+
+func (f *fakeServer) compatibility() client.Compatibility {
+	compat := client.Compatibility{APIVersion: 1, MinCLIVersion: f.minCLIVersion}
+	if compat.MinCLIVersion == "" {
+		compat.MinCLIVersion = "0.2.0"
+	}
+	compat.BreakingChanges = append([]string{}, f.breakingChanges...)
+	return compat
+}
+
+func (f *fakeServer) version() string {
+	if f.serverVersion == "" {
+		return "test-1"
+	}
+	return f.serverVersion
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
 	t.Helper()
-	f := &fakeServer{t: t, notes: map[string]*client.Note{}}
+	f := &fakeServer{
+		t:     t,
+		notes: map[string]*client.Note{},
+		metaFeatures: []string{
+			"notes", "wikilinks", "search", "tree", "directories", "attachments",
+			"whiteboards", "todos", "trash", "sse", "projects",
+		},
+	}
 	f.notes["Kitchen.md"] = &client.Note{
 		ID: kitchenID, Path: "Kitchen.md", Title: "Kitchen", ETag: `"etag-kitchen"`,
 		Size: 24, UpdatedAt: "2026-11-20T12:00:00Z", Tags: []string{"home"},
@@ -112,17 +139,23 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
 	case path == "/api/v1/health":
-		writeTestJSON(w, http.StatusOK, map[string]any{"ok": true, "version": "test-1", "uptime_seconds": 1.5})
+		f.mu.Lock()
+		health := map[string]any{
+			"ok": true, "version": f.version(), "uptime_seconds": 1.5, "compatibility": f.compatibility(),
+		}
+		f.mu.Unlock()
+		writeTestJSON(w, http.StatusOK, health)
 		return
 	case path == "/api/v1/auth/status":
 		f.mu.Lock()
 		setupRequired := f.setupRequired
+		serverVersion := f.version()
 		f.mu.Unlock()
 		if setupRequired {
-			writeTestJSON(w, http.StatusOK, map[string]any{"setup_required": true, "version": "test-1"})
+			writeTestJSON(w, http.StatusOK, map[string]any{"setup_required": true, "version": serverVersion})
 			return
 		}
-		writeTestJSON(w, http.StatusOK, map[string]any{"setup_required": false, "instance_name": "home", "version": "test-1"})
+		writeTestJSON(w, http.StatusOK, map[string]any{"setup_required": false, "instance_name": "home", "version": serverVersion})
 		return
 	case path == "/api/v1/auth/setup" && r.Method == http.MethodPost:
 		var req struct {
@@ -162,6 +195,17 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case path == "/api/v1/meta":
+		f.mu.Lock()
+		meta := map[string]any{
+			"version":       f.version(),
+			"instance_name": "home",
+			"features":      append([]string{}, f.metaFeatures...),
+			"limits":        map[string]any{},
+			"compatibility": f.compatibility(),
+		}
+		f.mu.Unlock()
+		writeTestJSON(w, http.StatusOK, meta)
 	case path == "/api/v1/auth/me":
 		writeTestJSON(w, http.StatusOK, map[string]any{
 			"username": "caleb", "auth": "token", "instance_name": "home",

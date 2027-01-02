@@ -22,16 +22,21 @@ import (
 	"github.com/caleblewallen/lewnotes/server/internal/settings"
 	"github.com/caleblewallen/lewnotes/server/internal/todos"
 	"github.com/caleblewallen/lewnotes/server/internal/trash"
+	"github.com/caleblewallen/lewnotes/server/internal/version"
 	"github.com/caleblewallen/lewnotes/server/internal/webui"
 )
 
 // Options configures the root handler.
 type Options struct {
 	Version string
-	Started time.Time
-	Logger  *slog.Logger
-	Index   *index.Index
-	Scanner *index.Scanner
+	// MinCLIVersion and BreakingChanges override the compatibility defaults in
+	// internal/version. Tests use them to exercise older/newer client behavior.
+	MinCLIVersion   string
+	BreakingChanges []string
+	Started         time.Time
+	Logger          *slog.Logger
+	Index           *index.Index
+	Scanner         *index.Scanner
 
 	Auth        *auth.Service
 	Notes       *notes.Service
@@ -56,10 +61,33 @@ type Options struct {
 	CLIPollLimiter  *auth.Limiter
 }
 
+type compatibilityResponse struct {
+	APIVersion      int      `json:"api_version"`
+	MinCLIVersion   string   `json:"min_cli_version,omitempty"`
+	BreakingChanges []string `json:"breaking_changes,omitempty"`
+}
+
+func compatibilityFor(opts Options) compatibilityResponse {
+	minCLI := opts.MinCLIVersion
+	if minCLI == "" {
+		minCLI = version.MinCLIVersion
+	}
+	changes := opts.BreakingChanges
+	if changes == nil {
+		changes = version.BreakingChanges
+	}
+	return compatibilityResponse{
+		APIVersion:      version.APIVersion,
+		MinCLIVersion:   minCLI,
+		BreakingChanges: changes,
+	}
+}
+
 type healthResponse struct {
-	OK            bool    `json:"ok"`
-	Version       string  `json:"version"`
-	UptimeSeconds float64 `json:"uptime_seconds"`
+	OK            bool                  `json:"ok"`
+	Version       string                `json:"version"`
+	UptimeSeconds float64               `json:"uptime_seconds"`
+	Compatibility compatibilityResponse `json:"compatibility"`
 }
 
 type problem struct {
@@ -84,6 +112,7 @@ func buildRoutes(opts Options) []routeSpec {
 				OK:            true,
 				Version:       opts.Version,
 				UptimeSeconds: time.Since(opts.Started).Seconds(),
+				Compatibility: compatibilityFor(opts),
 			})
 		}},
 

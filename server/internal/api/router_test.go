@@ -34,6 +34,31 @@ func TestHealth(t *testing.T) {
 	if body.UptimeSeconds < 0 {
 		t.Fatalf("uptime = %v, want >= 0", body.UptimeSeconds)
 	}
+	if body.Compatibility.APIVersion != 1 || body.Compatibility.MinCLIVersion == "" {
+		t.Fatalf("compatibility = %+v, want api_version 1 and a min_cli_version", body.Compatibility)
+	}
+}
+
+func TestHealthReportsCompatibilityOverrides(t *testing.T) {
+	handler := NewRouter(Options{
+		Version:         "0.3.0",
+		MinCLIVersion:   "0.3.0",
+		BreakingChanges: []string{"0.3.0: removed legacy notes search"},
+		Started:         time.Now(),
+	})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/health", nil))
+
+	var body healthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Compatibility.MinCLIVersion != "0.3.0" {
+		t.Errorf("min_cli_version = %q, want 0.3.0", body.Compatibility.MinCLIVersion)
+	}
+	if len(body.Compatibility.BreakingChanges) != 1 || body.Compatibility.BreakingChanges[0] != "0.3.0: removed legacy notes search" {
+		t.Errorf("breaking_changes = %v", body.Compatibility.BreakingChanges)
+	}
 }
 
 func TestUnknownClientRouteServesSPA(t *testing.T) {

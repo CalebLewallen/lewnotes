@@ -68,6 +68,22 @@ var catalog = []CommandInfo{
 		Output:  []string{"version", "os", "arch"},
 	},
 	{
+		Name:    "update",
+		Summary: "Update the CLI to the latest release after checking server compatibility.",
+		Usage:   "lewnotes update [--check] [--yes] [--json]",
+		Flags: []FlagInfo{
+			{Name: "--check", Type: "bool", Default: "false", Description: "Report the latest release and server compatibility without installing."},
+			{Name: "--yes", Type: "bool", Default: "false", Description: "Update without prompting even when the server may be incompatible."},
+		},
+		Output: []string{"current_version", "latest_version", "update_available", "updated", "path", "server_version", "cancelled"},
+		Examples: []string{
+			"lewnotes update",
+			"lewnotes update --check --json",
+			"lewnotes update --yes --json",
+		},
+		Mutating: true,
+	},
+	{
 		Name:    "setup",
 		Summary: "Create the owner account and store the first device token without a browser.",
 		Usage:   "lewnotes setup [server] [--instance-name NAME] [--device-name NAME] [--password-stdin] [--json]",

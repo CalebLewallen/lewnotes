@@ -72,6 +72,40 @@
         "mutating": false
       },
       {
+        "name": "update",
+        "summary": "Update the CLI to the latest release after checking server compatibility.",
+        "usage": "lewnotes update [--check] [--yes] [--json]",
+        "flags": [
+          {
+            "name": "--check",
+            "type": "bool",
+            "default": "false",
+            "description": "Report the latest release and server compatibility without installing."
+          },
+          {
+            "name": "--yes",
+            "type": "bool",
+            "default": "false",
+            "description": "Update without prompting even when the server may be incompatible."
+          }
+        ],
+        "output": [
+          "current_version",
+          "latest_version",
+          "update_available",
+          "updated",
+          "path",
+          "server_version",
+          "cancelled"
+        ],
+        "examples": [
+          "lewnotes update",
+          "lewnotes update --check --json",
+          "lewnotes update --yes --json"
+        ],
+        "mutating": true
+      },
+      {
         "name": "setup",
         "summary": "Create the owner account and store the first device token without a browser.",
         "usage": "lewnotes setup [server] [--instance-name NAME] [--device-name NAME] [--password-stdin] [--json]",

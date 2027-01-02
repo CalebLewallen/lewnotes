@@ -44,6 +44,17 @@ codes: `0` ok, `1` failure, `2` usage, `3` ambiguous reference, `4` auth,
 
 Discover the full command tree with `lewnotes help --json` rather than guessing.
 
+## Updating the CLI
+
+Run `lewnotes update --check --json` to compare the installed CLI with the
+latest GitHub release and the authenticated server's compatibility metadata.
+`lewnotes update --yes --json` installs the latest release after SHA-256
+verification. An interactive `lewnotes update` warns and asks before installing
+when the server is behind the candidate CLI or lacks features the CLI expects;
+agents running non-interactively must pass `--yes` to proceed past those
+warnings. If the server reports breaking changes or features the CLI does not
+know (for example `projects`), tell the user to run `lewnotes update`.
+
 ## Referencing notes
 
 Commands accept a `<ref>`: exact ULID, exact path, unique path suffix, or unique

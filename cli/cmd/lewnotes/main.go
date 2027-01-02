@@ -71,11 +71,19 @@ type errorBody struct {
 }
 
 type printer struct {
-	out   io.Writer
-	err   io.Writer
-	json  bool
-	lines bool
-	quiet bool
+	out      io.Writer
+	err      io.Writer
+	json     bool
+	lines    bool
+	quiet    bool
+	warnings []string
+}
+
+func warningsOrEmpty(warnings []string) []string {
+	if warnings == nil {
+		return []string{}
+	}
+	return warnings
 }
 
 func main() {
@@ -114,6 +122,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch strings.Join(path, " ") {
 	case "version":
 		return runVersion(a, commandArgs)
+	case "update":
+		return runUpdate(a, commandArgs)
 	case "setup":
 		return runSetup(a, commandArgs)
 	case "login":
@@ -356,7 +366,7 @@ func firstNonEmpty(values ...string) string {
 
 func (p *printer) ok(data any, render func()) int {
 	if p.json {
-		p.writeJSON(envelope{OK: true, Data: data, Warnings: []string{}})
+		p.writeJSON(envelope{OK: true, Data: data, Warnings: warningsOrEmpty(p.warnings)})
 		return 0
 	}
 	if !p.quiet && render != nil {
@@ -381,7 +391,7 @@ func (p *printer) fail(err error) int {
 	if p.json {
 		p.writeJSON(envelope{
 			OK:       false,
-			Warnings: []string{},
+			Warnings: warningsOrEmpty(p.warnings),
 			Error:    &errorBody{Code: code, Message: err.Error(), Status: status},
 		})
 	} else if !p.quiet {
@@ -433,7 +443,7 @@ func classify(err error) (string, int) {
 func writeCatalogue(w io.Writer, data any) {
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
-	_ = encoder.Encode(envelope{OK: true, Data: data, Warnings: []string{}})
+	_ = encoder.Encode(envelope{OK: true, Data: data, Warnings: warningsOrEmpty(nil)})
 }
 
 func runVersion(a *app, args []string) int {

@@ -88,6 +88,28 @@
       }
     },
     "schemas": {
+      "Compatibility": {
+        "type": "object",
+        "required": [
+          "api_version"
+        ],
+        "properties": {
+          "api_version": {
+            "type": "integer"
+          },
+          "min_cli_version": {
+            "type": "string",
+            "description": "Oldest CLI release compatible with this server."
+          },
+          "breaking_changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Human-readable server changes that require a newer CLI."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "required": [
@@ -823,11 +845,38 @@
     "/api/v1/health": {
       "get": {
         "operationId": "health",
-        "summary": "Liveness probe",
+        "summary": "Liveness probe and CLI compatibility metadata",
         "security": [],
         "responses": {
           "200": {
-            "description": "Server is up"
+            "description": "Server is up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "version",
+                    "uptime_seconds",
+                    "compatibility"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "uptime_seconds": {
+                      "type": "number"
+                    },
+                    "compatibility": {
+                      "$ref": "#/components/schemas/Compatibility"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -835,10 +884,43 @@
     "/api/v1/meta": {
       "get": {
         "operationId": "meta",
-        "summary": "Capabilities and limits",
+        "summary": "Capabilities, limits, and CLI compatibility",
         "responses": {
           "200": {
-            "description": "Instance metadata"
+            "description": "Instance metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "version",
+                    "limits",
+                    "features",
+                    "compatibility"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "instance_name": {
+                      "type": "string"
+                    },
+                    "limits": {
+                      "type": "object"
+                    },
+                    "features": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "compatibility": {
+                      "$ref": "#/components/schemas/Compatibility"
+                    }
+                  }
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Problem"

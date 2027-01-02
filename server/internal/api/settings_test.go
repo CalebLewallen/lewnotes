@@ -79,13 +79,30 @@ func TestUpdateSettingsRenamesInstance(t *testing.T) {
 		t.Fatalf("meta = %d", rec.Code)
 	}
 	var meta struct {
-		InstanceName string `json:"instance_name"`
+		InstanceName  string   `json:"instance_name"`
+		Features      []string `json:"features"`
+		Compatibility struct {
+			APIVersion    int    `json:"api_version"`
+			MinCLIVersion string `json:"min_cli_version"`
+		} `json:"compatibility"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil {
 		t.Fatal(err)
 	}
 	if meta.InstanceName != "Study Notes" {
 		t.Errorf("meta instance_name = %q, want Study Notes", meta.InstanceName)
+	}
+	if meta.Compatibility.APIVersion != 1 || meta.Compatibility.MinCLIVersion == "" {
+		t.Errorf("meta compatibility = %+v", meta.Compatibility)
+	}
+	projectFeature := false
+	for _, feature := range meta.Features {
+		if feature == "projects" {
+			projectFeature = true
+		}
+	}
+	if !projectFeature {
+		t.Errorf("meta features = %v, want projects", meta.Features)
 	}
 
 	rec = client.do(http.MethodPatch, "/api/v1/settings", `{"public_url":"not-a-url","instance_name":"Should Not Stick"}`)
